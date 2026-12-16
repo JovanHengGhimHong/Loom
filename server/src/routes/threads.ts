@@ -16,6 +16,7 @@ import {
   logUsage,
   rewindThread,
   updateThread,
+  updateThreadModel,
   updateThreadProvider,
   updateThreadSession,
   updateThreadTitle,
@@ -47,16 +48,21 @@ threadsRouter.post('/projects/:id/threads', (req, res) => {
     return;
   }
 
-  const body = req.body as { title?: unknown; provider?: unknown } | undefined;
+  const body = req.body as { title?: unknown; provider?: unknown; model?: unknown } | undefined;
   const config = loadConfig(project.path);
   const title = typeof body?.title === 'string' && body.title.trim() ? body.title.trim() : 'New Chat';
   const provider: ProviderId =
     body?.provider === 'agy' || body?.provider === 'claude' ? body.provider : config.defaultProvider;
+  const model =
+    typeof body?.model === 'string' && body.model.trim()
+      ? body.model.trim()
+      : config.providers[provider]?.defaultModel ?? null;
 
   const thread = createThread({
     projectId: project.id,
     title,
     provider,
+    model,
   });
   res.status(201).json(thread);
 });
@@ -299,7 +305,7 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
   const confirmApiFallback = body?.confirmApiFallback === true;
 
   const config = loadConfig(project.path);
-  const effectiveModel = requestedModel ?? config.providers[provider]?.defaultModel;
+  const effectiveModel = requestedModel ?? thread.model ?? config.providers[provider]?.defaultModel;
   const apiKey = resolveProviderApiKey(provider, config);
 
   if (mode === 'api') {
@@ -317,8 +323,8 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
     }
   }
 
-  if (provider !== thread.provider) {
-    updateThreadProvider(thread.id, provider);
+  if (provider !== thread.provider || (effectiveModel && effectiveModel !== thread.model)) {
+    updateThreadModel(thread.id, provider, effectiveModel ?? thread.model ?? null);
   }
 
   const existingMessages = listMessagesByThread(thread.id);

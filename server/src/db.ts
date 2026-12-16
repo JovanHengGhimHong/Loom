@@ -61,6 +61,7 @@ function loadState(): StateStore {
             worktreePath: t.worktreePath ?? null,
             cliSessionId: t.cliSessionId ?? null,
             provider: t.provider === 'claude' ? 'claude' : 'agy',
+            model: typeof t.model === 'string' && t.model.trim() ? t.model.trim() : null,
             pinned: Boolean(t.pinned),
             archived: Boolean(t.archived),
           }))
@@ -157,6 +158,7 @@ export function createThread(params: {
   projectId: string;
   title?: string;
   provider?: ProviderId;
+  model?: string | null;
   parentThreadId?: string | null;
   forkFromMessageId?: string | null;
   worktreePath?: string | null;
@@ -171,6 +173,7 @@ export function createThread(params: {
     worktreePath: params.worktreePath ?? null,
     title: params.title?.trim() || 'New Chat',
     provider: params.provider === 'claude' ? 'claude' : 'agy',
+    model: typeof params.model === 'string' && params.model.trim() ? params.model.trim() : null,
     cliSessionId: params.cliSessionId ?? null,
     pinned: false,
     archived: false,
@@ -194,6 +197,17 @@ export function updateThreadProvider(threadId: string, provider: ProviderId): vo
   const thread = state.threads.find((t) => t.id === threadId);
   if (!thread) return;
   thread.provider = provider;
+  thread.updatedAt = new Date().toISOString();
+  persistState();
+}
+
+export function updateThreadModel(threadId: string, provider: ProviderId, model?: string | null): void {
+  const thread = state.threads.find((t) => t.id === threadId);
+  if (!thread) return;
+  thread.provider = provider;
+  if (model !== undefined) {
+    thread.model = typeof model === 'string' && model.trim() ? model.trim() : null;
+  }
   thread.updatedAt = new Date().toISOString();
   persistState();
 }
@@ -340,6 +354,7 @@ export function forkThread(
     worktreePath: worktreePath ?? null,
     title: forkTitle,
     provider: parent.provider,
+    model: parent.model ?? null,
     cliSessionId: null,
   });
 

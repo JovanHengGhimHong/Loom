@@ -4,6 +4,8 @@ export type ExecutionMode = 'cli' | 'api';
 
 export type PermissionMode = 'request_review' | 'auto_decide' | 'turbo';
 
+export type ThemePreference = 'dark' | 'light' | 'system';
+
 export interface Project {
   id: string;
   name: string;
@@ -19,6 +21,7 @@ export interface Thread {
   worktreePath?: string | null;
   title: string;
   provider: ProviderId;
+  model?: string | null;
   cliSessionId: string | null;
   pinned?: boolean;
   archived?: boolean;
@@ -103,6 +106,7 @@ export interface ProviderConfig {
 
 export interface HarnessConfig {
   defaultProvider: ProviderId;
+  theme?: ThemePreference;
   providers: {
     claude: ProviderConfig;
     agy: ProviderConfig;

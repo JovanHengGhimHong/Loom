@@ -16,6 +16,7 @@ export interface Thread {
   worktreePath?: string | null;
   title: string;
   provider: ProviderName;
+  model?: string | null;
   cliSessionId: string | null;
   pinned?: boolean;
   archived?: boolean;
@@ -101,6 +102,7 @@ export interface MaskedProviderConfig {
 
 export interface MaskedHarnessConfig {
   defaultProvider: ProviderName;
+  theme?: 'dark' | 'light' | 'system';
   providers: {
     claude: MaskedProviderConfig;
     agy: MaskedProviderConfig;
@@ -110,6 +112,7 @@ export interface MaskedHarnessConfig {
 
 export interface UpdateHarnessConfigPayload {
   defaultProvider?: ProviderName;
+  theme?: 'dark' | 'light' | 'system';
   providers?: {
     claude?: { cliPath?: string; apiKey?: string; defaultModel?: string };
     agy?: { cliPath?: string; apiKey?: string; defaultModel?: string };

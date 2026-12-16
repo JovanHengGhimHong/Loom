@@ -7,7 +7,12 @@ import { RightPanel } from './components/right/RightPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { UsageModal } from './components/UsageModal';
 import { WorkersBar } from './components/WorkersBar';
+import { applyTheme } from './theme';
 import type { PermissionMode, Project, ProviderName, Thread } from './types';
+
+function defaultModelFor(provider: ProviderName): string {
+  return provider === 'claude' ? 'claude-sonnet-5-5-medium' : 'gemini-4-neon-medium';
+}
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -40,19 +45,43 @@ export default function App() {
 
   useEffect(() => {
     api
+      .getConfig()
+      .then((cfg) => {
+        if (cfg.theme === 'dark' || cfg.theme === 'light' || cfg.theme === 'system') {
+          applyTheme(cfg.theme);
+        }
+      })
+      .catch(() => {
+        // ignore config fetch errors on startup
+      });
+
+    api
       .listProjects()
       .then(async (list) => {
         setProjects(list);
+        const allThreads: Thread[] = [];
         for (const p of list) {
-          void loadThreadsForProject(p.id);
+          const threads = await loadThreadsForProject(p.id);
+          allThreads.push(...threads);
         }
         if (list.length > 0) {
           const first = list[0];
           setActiveProjectId(first.id);
-          const threads = await loadThreadsForProject(first.id);
-          const firstNonArchived = threads.find((t) => !t.archived) ?? threads[0];
+          const firstProjThreads = allThreads.filter((t) => t.projectId === first.id);
+          const firstNonArchived =
+            firstProjThreads.find((t) => !t.archived) ?? firstProjThreads[0];
           if (firstNonArchived) {
             setActiveThreadId(firstNonArchived.id);
+            setSelectedProvider(firstNonArchived.provider);
+            setSelectedModel(
+              firstNonArchived.model || defaultModelFor(firstNonArchived.provider),
+            );
+          } else if (allThreads.length > 0) {
+            const latest = [...allThreads].sort((a, b) =>
+              b.updatedAt.localeCompare(a.updatedAt),
+            )[0];
+            setSelectedProvider(latest.provider);
+            setSelectedModel(latest.model || defaultModelFor(latest.provider));
           }
         }
       })
@@ -121,19 +150,29 @@ export default function App() {
     [],
   );
 
+  const applyThreadModel = useCallback((thread: Thread | undefined | null) => {
+    if (!thread) return;
+    setSelectedProvider(thread.provider);
+    setSelectedModel(thread.model || defaultModelFor(thread.provider));
+  }, []);
+
   const handleSelectProject = async (projectId: string) => {
     setActiveProjectId(projectId);
     const existing = threadsByProject[projectId];
     const threads = existing ?? (await loadThreadsForProject(projectId));
-    const nextId = (threads.find((t) => !t.archived) ?? threads[0])?.id ?? null;
+    const nextThread = threads.find((t) => !t.archived) ?? threads[0] ?? null;
+    const nextId = nextThread?.id ?? null;
     void cleanupEmptyThread(activeThreadId, nextId);
     setActiveThreadId(nextId);
+    applyThreadModel(nextThread);
   };
 
   const handleSelectThread = (projectId: string, threadId: string) => {
     void cleanupEmptyThread(activeThreadId, threadId);
     setActiveProjectId(projectId);
     setActiveThreadId(threadId);
+    const t = (threadsByProject[projectId] ?? []).find((x) => x.id === threadId);
+    applyThreadModel(t);
   };
 
   const handleOpenFolder = async (folderPath: string) => {
@@ -162,11 +201,16 @@ export default function App() {
     });
   };
 
-  const handleCreateThread = async (projectId: string, provider: ProviderName = selectedProvider) => {
+  const handleCreateThread = async (
+    projectId: string,
+    provider: ProviderName = selectedProvider,
+    model: string = selectedModel,
+  ) => {
     const prevId = activeThreadId;
     const created = await api.createThread(projectId, {
       title: 'New Chat',
       provider,
+      model,
     });
     setThreadsByProject((prev) => ({
       ...prev,
@@ -178,7 +222,10 @@ export default function App() {
     return created;
   };
 
-  const handleEnsureThread = async (provider: ProviderName): Promise<Thread | null> => {
+  const handleEnsureThread = async (
+    provider: ProviderName,
+    model: string = selectedModel,
+  ): Promise<Thread | null> => {
     if (!activeProjectId) {
       setShowFolderPicker(true);
       return null;
@@ -187,8 +234,26 @@ export default function App() {
       (t) => t.id === activeThreadId,
     );
     if (current) return current;
-    return handleCreateThread(activeProjectId, provider);
+    return handleCreateThread(activeProjectId, provider, model);
   };
+
+  const handleComposerModelSelect = useCallback(
+    (nextProvider: ProviderName, nextModel: string) => {
+      setSelectedProvider(nextProvider);
+      setSelectedModel(nextModel);
+      if (activeProjectId && activeThreadId) {
+        setThreadsByProject((prev) => ({
+          ...prev,
+          [activeProjectId]: (prev[activeProjectId] ?? []).map((t) =>
+            t.id === activeThreadId
+              ? { ...t, provider: nextProvider, model: nextModel }
+              : t,
+          ),
+        }));
+      }
+    },
+    [activeProjectId, activeThreadId],
+  );
 
   const updateThreadInState = (updated: Thread) => {
     setThreadsByProject((prev) => ({
@@ -310,6 +375,7 @@ export default function App() {
             permissionMode={permissionMode}
             onProviderChange={setSelectedProvider}
             onModelChange={setSelectedModel}
+            onModelSelect={handleComposerModelSelect}
             onPermissionModeChange={setPermissionMode}
             onSelectProject={(id) => void handleSelectProject(id)}
             leftOpen={leftOpen}
