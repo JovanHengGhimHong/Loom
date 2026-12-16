@@ -2,6 +2,9 @@ import type {
   ApiUsageSummary,
   ExecutionMode,
   MaskedHarnessConfig,
+  McpServerConfig,
+  McpTestResult,
+  MergedMcpResponse,
   Message,
   Project,
   ProviderName,
@@ -171,6 +174,32 @@ export const api = {
   cancelWorker(workerId: string): Promise<{ ok: boolean; cancelled: boolean }> {
     return request(`/api/workers/${encodeURIComponent(workerId)}/cancel`, {
       method: 'POST',
+    });
+  },
+
+  getMcpConfig(projectPath?: string): Promise<MergedMcpResponse> {
+    const query = projectPath ? `?projectPath=${encodeURIComponent(projectPath)}` : '';
+    return request(`/api/mcp${query}`);
+  },
+
+  saveMcpConfig(payload: {
+    scope: 'global' | 'project';
+    projectPath?: string;
+    mcpServers: Record<string, McpServerConfig>;
+  }): Promise<MergedMcpResponse> {
+    return request('/api/mcp', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  testMcpServer(payload: {
+    name: string;
+    server: McpServerConfig;
+  }): Promise<McpTestResult> {
+    return request('/api/mcp/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 };

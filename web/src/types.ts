@@ -140,3 +140,35 @@ export type WorkerWsEvent =
       status: WorkerStatus;
       summary: string;
     };
+
+export interface McpServerConfig {
+  transport: 'stdio' | 'http';
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+  enabled?: boolean;
+}
+
+export interface McpConfigFile {
+  mcpServers: Record<string, McpServerConfig>;
+}
+
+export interface MergedMcpResponse {
+  global: McpConfigFile;
+  project: McpConfigFile;
+  merged: McpConfigFile;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+}
+
+export interface McpTestResult {
+  ok: boolean;
+  tools?: McpToolInfo[];
+  error?: string;
+}

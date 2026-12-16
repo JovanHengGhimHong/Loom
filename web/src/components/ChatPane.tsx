@@ -10,6 +10,7 @@ import {
   FileCode2,
   GitBranch,
   KeyRound,
+  Plug,
   Send,
   Settings,
   Square,
@@ -25,6 +26,7 @@ import type {
   ProviderName,
   Thread,
 } from '../types';
+import { McpModal } from './McpModal';
 import { SettingsModal } from './SettingsModal';
 import { UsageModal } from './UsageModal';
 import { VoiceButton } from './VoiceButton';
@@ -261,6 +263,7 @@ export function ChatPane({
   const [quotaWarning, setQuotaWarning] = useState<QuotaWarningState | null>(null);
   const [showUsageModal, setShowUsageModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showMcpModal, setShowMcpModal] = useState(false);
 
   const lastSentPromptRef = useRef<string>('');
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -514,6 +517,16 @@ export function ChatPane({
         <button
           type="button"
           className="icon-btn"
+          onClick={() => setShowMcpModal(true)}
+          title="MCP Servers"
+        >
+          <Plug size={14} />
+          <span>MCP</span>
+        </button>
+
+        <button
+          type="button"
+          className="icon-btn"
           onClick={() => setShowUsageModal(true)}
           title="Subscription & API Usage"
         >
@@ -702,6 +715,13 @@ export function ChatPane({
 
       {showSettingsModal && (
         <SettingsModal onClose={() => setShowSettingsModal(false)} />
+      )}
+
+      {showMcpModal && (
+        <McpModal
+          projectPath={project?.path ?? null}
+          onClose={() => setShowMcpModal(false)}
+        />
       )}
     </>
   );
