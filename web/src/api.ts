@@ -1,11 +1,14 @@
 import type {
   ApiUsageSummary,
   ExecutionMode,
+  FolderBrowseResult,
   MaskedHarnessConfig,
   McpServerConfig,
   McpTestResult,
   MergedMcpResponse,
   Message,
+  ModelCatalog,
+  PermissionMode,
   Project,
   ProviderName,
   Thread,
@@ -54,10 +57,21 @@ export const api = {
     return request('/api/projects');
   },
 
-  createProject(payload: { name: string; path: string }): Promise<Project> {
+  createProject(payload: { path: string; name?: string }): Promise<Project> {
     return request('/api/projects', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  browseFolders(dirPath?: string): Promise<FolderBrowseResult> {
+    const query = dirPath ? `?path=${encodeURIComponent(dirPath)}` : '';
+    return request(`/api/fs/browse${query}`);
+  },
+
+  pickNativeFolder(): Promise<{ path: string | null; cancelled?: boolean }> {
+    return request('/api/fs/pick-folder', {
+      method: 'POST',
     });
   },
 
@@ -91,6 +105,32 @@ export const api = {
     });
   },
 
+  updateThread(
+    threadId: string,
+    payload: { title?: string; pinned?: boolean; archived?: boolean },
+  ): Promise<Thread> {
+    return request(`/api/threads/${encodeURIComponent(threadId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteThread(threadId: string): Promise<{ ok: boolean }> {
+    return request(`/api/threads/${encodeURIComponent(threadId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  rewindThread(
+    threadId: string,
+    messageId: string,
+  ): Promise<{ removedContent: string; messages: Message[] }> {
+    return request(`/api/threads/${encodeURIComponent(threadId)}/rewind`, {
+      method: 'POST',
+      body: JSON.stringify({ messageId }),
+    });
+  },
+
   deleteThreadWorktree(threadId: string): Promise<{ ok: boolean; thread: Thread | null }> {
     return request(`/api/threads/${encodeURIComponent(threadId)}/worktree`, {
       method: 'DELETE',
@@ -106,6 +146,8 @@ export const api = {
     payload: {
       content: string;
       provider?: ProviderName;
+      model?: string;
+      permissionMode?: PermissionMode;
       mode?: ExecutionMode;
       confirmApiFallback?: boolean;
     },
@@ -142,6 +184,10 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
+  },
+
+  getModels(): Promise<ModelCatalog> {
+    return request('/api/models');
   },
 
   listWorkers(): Promise<WorkerRecord[]> {

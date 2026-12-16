@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { ChatPane } from './components/ChatPane';
+import { FolderPickerModal } from './components/FolderPickerModal';
 import { LeftSidebar } from './components/LeftSidebar';
 import { RightPanel } from './components/right/RightPanel';
+import { SettingsModal } from './components/SettingsModal';
+import { UsageModal } from './components/UsageModal';
 import { WorkersBar } from './components/WorkersBar';
-import type { Project, Thread } from './types';
+import type { PermissionMode, Project, ProviderName, Thread } from './types';
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -14,10 +17,20 @@ export default function App() {
   const [openFileRequest, setOpenFileRequest] = useState<{ path: string; nonce: number } | null>(
     null,
   );
+  const [showFolderPicker, setShowFolderPicker] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showUsageModal, setShowUsageModal] = useState(false);
 
+  const [selectedProvider, setSelectedProvider] = useState<ProviderName>('agy');
+  const [selectedModel, setSelectedModel] = useState<string>('gemini-4-neon-medium');
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>('auto_decide');
+
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
   const [leftWidth, setLeftWidth] = useState(260);
-  const [rightWidth, setRightWidth] = useState(460);
+  const [rightWidth, setRightWidth] = useState(520);
   const draggingRef = useRef<'left' | 'right' | null>(null);
+  const streamingThreadsRef = useRef<Set<string>>(new Set());
 
   const loadThreadsForProject = useCallback(async (projectId: string) => {
     const threads = await api.listThreads(projectId);
@@ -30,12 +43,16 @@ export default function App() {
       .listProjects()
       .then(async (list) => {
         setProjects(list);
+        for (const p of list) {
+          void loadThreadsForProject(p.id);
+        }
         if (list.length > 0) {
           const first = list[0];
           setActiveProjectId(first.id);
           const threads = await loadThreadsForProject(first.id);
-          if (threads.length > 0) {
-            setActiveThreadId(threads[0].id);
+          const firstNonArchived = threads.find((t) => !t.archived) ?? threads[0];
+          if (firstNonArchived) {
+            setActiveThreadId(firstNonArchived.id);
           }
         }
       })
@@ -43,6 +60,21 @@ export default function App() {
         // backend may still be starting
       });
   }, [loadThreadsForProject]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          setRightOpen((v) => !v);
+        } else {
+          setLeftOpen((v) => !v);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
@@ -66,28 +98,55 @@ export default function App() {
     };
   }, []);
 
+  const cleanupEmptyThread = useCallback(
+    async (prevThreadId: string | null, nextThreadId: string | null) => {
+      if (!prevThreadId || prevThreadId === nextThreadId) return;
+      if (streamingThreadsRef.current.has(prevThreadId)) return;
+      try {
+        const msgs = await api.listMessages(prevThreadId);
+        if (msgs.length === 0) {
+          await api.deleteThread(prevThreadId);
+          setThreadsByProject((prev) => {
+            const next: Record<string, Thread[]> = {};
+            for (const [pid, list] of Object.entries(prev)) {
+              next[pid] = list.filter((t) => t.id !== prevThreadId);
+            }
+            return next;
+          });
+        }
+      } catch {
+        // ignore if already deleted
+      }
+    },
+    [],
+  );
+
   const handleSelectProject = async (projectId: string) => {
     setActiveProjectId(projectId);
     const existing = threadsByProject[projectId];
     const threads = existing ?? (await loadThreadsForProject(projectId));
-    setActiveThreadId(threads[0]?.id ?? null);
+    const nextId = (threads.find((t) => !t.archived) ?? threads[0])?.id ?? null;
+    void cleanupEmptyThread(activeThreadId, nextId);
+    setActiveThreadId(nextId);
   };
 
   const handleSelectThread = (projectId: string, threadId: string) => {
+    void cleanupEmptyThread(activeThreadId, threadId);
     setActiveProjectId(projectId);
     setActiveThreadId(threadId);
   };
 
-  const handleCreateProject = async (name: string, path: string) => {
-    const created = await api.createProject({ name, path });
-    setProjects((prev) => [created, ...prev]);
-    setActiveProjectId(created.id);
-    const firstThread = await api.createThread(created.id, {
-      title: 'Main Chat',
-      provider: 'claude',
+  const handleOpenFolder = async (folderPath: string) => {
+    const created = await api.createProject({ path: folderPath });
+    setProjects((prev) => {
+      if (prev.some((p) => p.id === created.id)) return prev;
+      return [created, ...prev];
     });
-    setThreadsByProject((prev) => ({ ...prev, [created.id]: [firstThread] }));
-    setActiveThreadId(firstThread.id);
+    setActiveProjectId(created.id);
+    const existingThreads = await loadThreadsForProject(created.id);
+    const nextId = existingThreads[0]?.id ?? null;
+    void cleanupEmptyThread(activeThreadId, nextId);
+    setActiveThreadId(nextId);
   };
 
   const handleDeleteProject = async (projectId: string) => {
@@ -103,10 +162,11 @@ export default function App() {
     });
   };
 
-  const handleCreateThread = async (projectId: string) => {
+  const handleCreateThread = async (projectId: string, provider: ProviderName = selectedProvider) => {
+    const prevId = activeThreadId;
     const created = await api.createThread(projectId, {
       title: 'New Chat',
-      provider: 'claude',
+      provider,
     });
     setThreadsByProject((prev) => ({
       ...prev,
@@ -114,9 +174,73 @@ export default function App() {
     }));
     setActiveProjectId(projectId);
     setActiveThreadId(created.id);
+    void cleanupEmptyThread(prevId, created.id);
+    return created;
+  };
+
+  const handleEnsureThread = async (provider: ProviderName): Promise<Thread | null> => {
+    if (!activeProjectId) {
+      setShowFolderPicker(true);
+      return null;
+    }
+    const current = (threadsByProject[activeProjectId] ?? []).find(
+      (t) => t.id === activeThreadId,
+    );
+    if (current) return current;
+    return handleCreateThread(activeProjectId, provider);
+  };
+
+  const updateThreadInState = (updated: Thread) => {
+    setThreadsByProject((prev) => ({
+      ...prev,
+      [updated.projectId]: (prev[updated.projectId] ?? []).map((t) =>
+        t.id === updated.id ? updated : t,
+      ),
+    }));
+  };
+
+  const handleRenameThread = async (threadId: string, title: string) => {
+    const updated = await api.updateThread(threadId, { title });
+    updateThreadInState(updated);
+  };
+
+  const handleTogglePinThread = async (threadId: string, pinned: boolean) => {
+    const updated = await api.updateThread(threadId, { pinned });
+    updateThreadInState(updated);
+  };
+
+  const handleToggleArchiveThread = async (threadId: string, archived: boolean) => {
+    const updated = await api.updateThread(threadId, { archived });
+    updateThreadInState(updated);
+    if (archived && activeThreadId === threadId) {
+      setActiveThreadId(null);
+    }
+  };
+
+  const handleForkThreadFromSidebar = async (threadId: string) => {
+    const msgs = await api.listMessages(threadId);
+    const lastMsg = msgs[msgs.length - 1];
+    if (!lastMsg) return;
+    const forked = await api.forkThread(threadId, { fromMessageId: lastMsg.id });
+    handleForkCreated(forked);
+  };
+
+  const handleDeleteThread = async (threadId: string) => {
+    await api.deleteThread(threadId);
+    setThreadsByProject((prev) => {
+      const next: Record<string, Thread[]> = {};
+      for (const [pid, list] of Object.entries(prev)) {
+        next[pid] = list.filter((t) => t.id !== threadId);
+      }
+      return next;
+    });
+    if (activeThreadId === threadId) {
+      setActiveThreadId(null);
+    }
   };
 
   const handleForkCreated = (forkedThread: Thread) => {
+    void cleanupEmptyThread(activeThreadId, forkedThread.id);
     setThreadsByProject((prev) => ({
       ...prev,
       [forkedThread.projectId]: [...(prev[forkedThread.projectId] ?? []), forkedThread],
@@ -126,7 +250,16 @@ export default function App() {
   };
 
   const handleOpenFile = useCallback((path: string) => {
+    setRightOpen(true);
     setOpenFileRequest({ path, nonce: Date.now() });
+  }, []);
+
+  const handleStreamingChange = useCallback((threadId: string, isStreaming: boolean) => {
+    if (isStreaming) {
+      streamingThreadsRef.current.add(threadId);
+    } else {
+      streamingThreadsRef.current.delete(threadId);
+    }
   }, []);
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
@@ -135,35 +268,59 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <aside className="pane-left" style={{ width: leftWidth }}>
-        <LeftSidebar
-          projects={projects}
-          threadsByProject={threadsByProject}
-          activeProjectId={activeProjectId}
-          activeThreadId={activeThreadId}
-          onSelectProject={(id) => void handleSelectProject(id)}
-          onSelectThread={handleSelectThread}
-          onCreateProject={handleCreateProject}
-          onDeleteProject={handleDeleteProject}
-          onCreateThread={handleCreateThread}
-        />
-      </aside>
+      {leftOpen && (
+        <>
+          <aside className="pane-left" style={{ width: leftWidth }}>
+            <LeftSidebar
+              projects={projects}
+              threadsByProject={threadsByProject}
+              activeProjectId={activeProjectId}
+              activeThreadId={activeThreadId}
+              onSelectThread={handleSelectThread}
+              onOpenFolderPicker={() => setShowFolderPicker(true)}
+              onDeleteProject={handleDeleteProject}
+              onCreateThread={(pid) => handleCreateThread(pid, selectedProvider).then(() => undefined)}
+              onRenameThread={handleRenameThread}
+              onTogglePinThread={handleTogglePinThread}
+              onToggleArchiveThread={handleToggleArchiveThread}
+              onForkThreadFromSidebar={handleForkThreadFromSidebar}
+              onDeleteThread={handleDeleteThread}
+              onOpenSettings={() => setShowSettingsModal(true)}
+            />
+          </aside>
 
-      <div
-        className="pane-resizer"
-        onMouseDown={() => {
-          draggingRef.current = 'left';
-          document.body.style.cursor = 'col-resize';
-        }}
-      />
+          <div
+            className="pane-resizer"
+            onMouseDown={() => {
+              draggingRef.current = 'left';
+              document.body.style.cursor = 'col-resize';
+            }}
+          />
+        </>
+      )}
 
       <main className="pane-center" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           <ChatPane
             project={activeProject}
+            projects={projects}
             thread={activeThread}
+            selectedProvider={selectedProvider}
+            selectedModel={selectedModel}
+            permissionMode={permissionMode}
+            onProviderChange={setSelectedProvider}
+            onModelChange={setSelectedModel}
+            onPermissionModeChange={setPermissionMode}
+            onSelectProject={(id) => void handleSelectProject(id)}
+            leftOpen={leftOpen}
+            rightOpen={rightOpen}
+            onToggleLeft={() => setLeftOpen((v) => !v)}
+            onToggleRight={() => setRightOpen((v) => !v)}
+            onOpenFolderPicker={() => setShowFolderPicker(true)}
+            onEnsureThread={handleEnsureThread}
             onForkCreated={handleForkCreated}
             onOpenFile={handleOpenFile}
+            onStreamingChange={handleStreamingChange}
             onThreadUpdated={() => {
               if (activeProjectId) {
                 void loadThreadsForProject(activeProjectId);
@@ -174,23 +331,50 @@ export default function App() {
         <WorkersBar
           projectPath={activeThread?.worktreePath || activeProject?.path || null}
           threadId={activeThread?.id ?? null}
+          onOpenUsage={() => setShowUsageModal(true)}
         />
       </main>
 
-      <div
-        className="pane-resizer"
-        onMouseDown={() => {
-          draggingRef.current = 'right';
-          document.body.style.cursor = 'col-resize';
-        }}
-      />
+      {rightOpen && (
+        <>
+          <div
+            className="pane-resizer"
+            onMouseDown={() => {
+              draggingRef.current = 'right';
+              document.body.style.cursor = 'col-resize';
+            }}
+          />
 
-      <section className="pane-right" style={{ width: rightWidth }}>
-        <RightPanel
-          projectPath={activeThread?.worktreePath || activeProject?.path || null}
-          openFileRequest={openFileRequest}
+          <section className="pane-right" style={{ width: rightWidth }}>
+            <RightPanel
+              projectPath={activeThread?.worktreePath || activeProject?.path || null}
+              openFileRequest={openFileRequest}
+            />
+          </section>
+        </>
+      )}
+
+      {showFolderPicker && (
+        <FolderPickerModal
+          initialPath={activeProject?.path ?? null}
+          onSelectFolder={handleOpenFolder}
+          onClose={() => setShowFolderPicker(false)}
         />
-      </section>
+      )}
+
+      {showSettingsModal && (
+        <SettingsModal
+          projectPath={activeThread?.worktreePath || activeProject?.path || null}
+          onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
+      {showUsageModal && (
+        <UsageModal
+          initialProvider={selectedProvider}
+          onClose={() => setShowUsageModal(false)}
+        />
+      )}
     </div>
   );
 }

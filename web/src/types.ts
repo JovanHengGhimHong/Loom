@@ -17,6 +17,8 @@ export interface Thread {
   title: string;
   provider: ProviderName;
   cliSessionId: string | null;
+  pinned?: boolean;
+  archived?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -59,9 +61,16 @@ export type ChatStreamEvent =
   | { type: 'done'; message: Message }
   | { type: 'error'; message: string };
 
+export interface UsageLimitItem {
+  label: string;
+  remainingPercent: number;
+  resetsAt?: string;
+}
+
 export interface UsageProbeResult {
   provider: ProviderName;
   ok: boolean;
+  limits?: UsageLimitItem[];
   parsed?: unknown;
   rawOutput: string;
   error?: string;
@@ -173,3 +182,27 @@ export interface McpTestResult {
   tools?: McpToolInfo[];
   error?: string;
 }
+
+export interface FolderEntry {
+  name: string;
+  path: string;
+}
+
+export interface FolderBrowseResult {
+  currentPath: string;
+  parentPath: string | null;
+  homePath: string;
+  dirs: FolderEntry[];
+}
+
+export interface ModelCatalogEntry {
+  id: string;
+  label: string;
+}
+
+export interface ModelCatalog {
+  agy: ModelCatalogEntry[];
+  claude: ModelCatalogEntry[];
+}
+
+export type PermissionMode = 'request_review' | 'auto_decide' | 'turbo';

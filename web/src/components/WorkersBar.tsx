@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { Bot, Cpu, Play, Square, Terminal, X } from 'lucide-react';
+import { Activity, Bot, Cpu, Square, Terminal, X } from 'lucide-react';
 import { api } from '../api';
-import type { ProviderName, WorkerRecord, WorkerStatus, WorkerWsEvent } from '../types';
+import type { WorkerRecord, WorkerStatus, WorkerWsEvent } from '../types';
 
 export interface WorkersBarProps {
   projectPath: string | null;
   threadId: string | null;
+  onOpenUsage?: () => void;
 }
 
 function statusColor(status: WorkerStatus): string {
@@ -21,18 +22,9 @@ function statusColor(status: WorkerStatus): string {
   }
 }
 
-export function WorkersBar({ projectPath, threadId }: WorkersBarProps) {
+export function WorkersBar({ onOpenUsage }: WorkersBarProps) {
   const [workers, setWorkers] = useState<WorkerRecord[]>([]);
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
-  const [launcherMode, setLauncherMode] = useState<'task' | 'subagent' | null>(null);
-
-  const [taskLabel, setTaskLabel] = useState('');
-  const [taskCommand, setTaskCommand] = useState('');
-  const [subRole, setSubRole] = useState('researcher');
-  const [subPrompt, setSubPrompt] = useState('');
-  const [subProvider, setSubProvider] = useState<ProviderName>('claude');
-  const [submitting, setSubmitting] = useState(false);
-  const [launchError, setLaunchError] = useState<string | null>(null);
 
   const logEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -87,50 +79,6 @@ export function WorkersBar({ projectPath, threadId }: WorkersBarProps) {
       logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [selectedWorker?.logs.length, selectedWorkerId]);
-
-  const handleLaunchTask = async () => {
-    if (!taskCommand.trim() || !projectPath) return;
-    setSubmitting(true);
-    setLaunchError(null);
-    try {
-      const created = await api.runBackgroundTask({
-        label: taskLabel.trim() || undefined,
-        command: taskCommand.trim(),
-        cwd: projectPath,
-        threadId,
-      });
-      setTaskLabel('');
-      setTaskCommand('');
-      setLauncherMode(null);
-      setSelectedWorkerId(created.id);
-    } catch (err) {
-      setLaunchError(err instanceof Error ? err.message : 'Failed to start task');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleLaunchSubagent = async () => {
-    if (!subPrompt.trim() || !projectPath) return;
-    setSubmitting(true);
-    setLaunchError(null);
-    try {
-      const created = await api.spawnSubagent({
-        role: subRole.trim() || 'sub-agent',
-        prompt: subPrompt.trim(),
-        provider: subProvider,
-        cwd: projectPath,
-        threadId,
-      });
-      setSubPrompt('');
-      setLauncherMode(null);
-      setSelectedWorkerId(created.id);
-    } catch (err) {
-      setLaunchError(err instanceof Error ? err.message : 'Failed to spawn sub-agent');
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   const handleCancel = async (workerId: string, e?: MouseEvent) => {
     e?.stopPropagation();
@@ -259,235 +207,19 @@ export function WorkersBar({ projectPath, threadId }: WorkersBarProps) {
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          <button
-            type="button"
-            disabled={!projectPath}
-            onClick={() => {
-              setLaunchError(null);
-              setLauncherMode(launcherMode === 'task' ? null : 'task');
-            }}
-            title={projectPath ? 'Run background shell task' : 'Select a project first'}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              padding: '2px 7px',
-              borderRadius: 4,
-              border: '1px solid var(--border-strong, #343b49)',
-              background:
-                launcherMode === 'task'
-                  ? 'var(--accent-dim, rgba(106,169,255,0.14))'
-                  : 'var(--bg-elevated, #181c24)',
-              color: projectPath ? 'var(--text, #e6e9ef)' : 'var(--text-dim, #5e6678)',
-              cursor: projectPath ? 'pointer' : 'not-allowed',
-              fontSize: 11,
-            }}
-          >
-            <Terminal size={11} />
-            <span>+ Task</span>
-          </button>
-          <button
-            type="button"
-            disabled={!projectPath}
-            onClick={() => {
-              setLaunchError(null);
-              setLauncherMode(launcherMode === 'subagent' ? null : 'subagent');
-            }}
-            title={projectPath ? 'Spawn background sub-agent' : 'Select a project first'}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              padding: '2px 7px',
-              borderRadius: 4,
-              border: '1px solid var(--border-strong, #343b49)',
-              background:
-                launcherMode === 'subagent'
-                  ? 'var(--accent-dim, rgba(106,169,255,0.14))'
-                  : 'var(--bg-elevated, #181c24)',
-              color: projectPath ? 'var(--text, #e6e9ef)' : 'var(--text-dim, #5e6678)',
-              cursor: projectPath ? 'pointer' : 'not-allowed',
-              fontSize: 11,
-            }}
-          >
-            <Bot size={11} />
-            <span>+ Sub-Agent</span>
-          </button>
-        </div>
-
-        {launcherMode && (
-          <div
-            style={{
-              position: 'absolute',
-              bottom: '100%',
-              right: 12,
-              marginBottom: 6,
-              width: 360,
-              background: 'var(--bg-elevated, #181c24)',
-              border: '1px solid var(--border-strong, #343b49)',
-              borderRadius: 8,
-              padding: 12,
-              boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
-              zIndex: 40,
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: 8,
-                fontWeight: 600,
-              }}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {onOpenUsage && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onOpenUsage}
+              title="Subscription Usage"
             >
-              <span>
-                {launcherMode === 'task' ? 'Run Background Shell Task' : 'Spawn Background Sub-Agent'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setLauncherMode(null)}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--text-muted, #8b93a6)',
-                  cursor: 'pointer',
-                  padding: 2,
-                }}
-              >
-                <X size={14} />
-              </button>
-            </div>
-
-            {launcherMode === 'task' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <input
-                  value={taskLabel}
-                  onChange={(e) => setTaskLabel(e.target.value)}
-                  placeholder="Label (optional, e.g. Run Tests)"
-                  style={{
-                    background: 'var(--bg, #0c0e12)',
-                    border: '1px solid var(--border, #252a34)',
-                    borderRadius: 5,
-                    padding: '6px 8px',
-                    fontSize: 12,
-                  }}
-                />
-                <input
-                  value={taskCommand}
-                  onChange={(e) => setTaskCommand(e.target.value)}
-                  placeholder="Command (e.g. npm test)"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleLaunchTask();
-                  }}
-                  style={{
-                    background: 'var(--bg, #0c0e12)',
-                    border: '1px solid var(--border, #252a34)',
-                    borderRadius: 5,
-                    padding: '6px 8px',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: 12,
-                  }}
-                />
-                {launchError && (
-                  <div style={{ color: 'var(--danger, #f07178)', fontSize: 11 }}>{launchError}</div>
-                )}
-                <button
-                  type="button"
-                  disabled={submitting || !taskCommand.trim()}
-                  onClick={() => void handleLaunchTask()}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 5,
-                    background: 'var(--accent, #6aa9ff)',
-                    color: '#0c0e12',
-                    border: 'none',
-                    borderRadius: 5,
-                    padding: '6px 10px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <Play size={12} />
-                  <span>{submitting ? 'Starting...' : 'Run in Background'}</span>
-                </button>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <input
-                    value={subRole}
-                    onChange={(e) => setSubRole(e.target.value)}
-                    placeholder="Role (e.g. verifier)"
-                    style={{
-                      flex: 1,
-                      background: 'var(--bg, #0c0e12)',
-                      border: '1px solid var(--border, #252a34)',
-                      borderRadius: 5,
-                      padding: '6px 8px',
-                      fontSize: 12,
-                    }}
-                  />
-                  <select
-                    value={subProvider}
-                    onChange={(e) => setSubProvider(e.target.value as ProviderName)}
-                    style={{
-                      background: 'var(--bg, #0c0e12)',
-                      color: 'var(--text, #e6e9ef)',
-                      border: '1px solid var(--border, #252a34)',
-                      borderRadius: 5,
-                      padding: '6px 8px',
-                      fontSize: 12,
-                    }}
-                  >
-                    <option value="claude">Claude</option>
-                    <option value="agy">Antigravity</option>
-                  </select>
-                </div>
-                <textarea
-                  rows={3}
-                  value={subPrompt}
-                  onChange={(e) => setSubPrompt(e.target.value)}
-                  placeholder="Instructions for background sub-agent..."
-                  style={{
-                    background: 'var(--bg, #0c0e12)',
-                    border: '1px solid var(--border, #252a34)',
-                    borderRadius: 5,
-                    padding: '6px 8px',
-                    fontSize: 12,
-                    resize: 'vertical',
-                  }}
-                />
-                {launchError && (
-                  <div style={{ color: 'var(--danger, #f07178)', fontSize: 11 }}>{launchError}</div>
-                )}
-                <button
-                  type="button"
-                  disabled={submitting || !subPrompt.trim()}
-                  onClick={() => void handleLaunchSubagent()}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 5,
-                    background: 'var(--accent, #6aa9ff)',
-                    color: '#0c0e12',
-                    border: 'none',
-                    borderRadius: 5,
-                    padding: '6px 10px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <Bot size={12} />
-                  <span>{submitting ? 'Spawning...' : 'Spawn Sub-Agent'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+              <Activity size={13} />
+              <span>Usage</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Non-blocking slide-over log drawer (does not block chat input) */}
@@ -573,6 +305,7 @@ export function WorkersBar({ projectPath, threadId }: WorkersBarProps) {
               )}
               <button
                 type="button"
+                aria-label="Close"
                 onClick={() => setSelectedWorkerId(null)}
                 style={{
                   background: 'transparent',
