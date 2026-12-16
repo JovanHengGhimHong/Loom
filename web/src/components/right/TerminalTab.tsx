@@ -1,7 +1,44 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Terminal } from '@xterm/xterm';
+import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
+
+function isLightTheme(): boolean {
+  return document.documentElement.getAttribute('data-theme') === 'light';
+}
+
+function getTerminalTheme(isLight: boolean): ITheme {
+  if (isLight) {
+    return {
+      background: '#ffffff',
+      foreground: '#1a1917',
+      cursor: '#2563eb',
+      selectionBackground: 'rgba(37, 99, 235, 0.2)',
+      black: '#1a1917',
+      red: '#dc2626',
+      green: '#16a34a',
+      yellow: '#ca8a04',
+      blue: '#2563eb',
+      magenta: '#9333ea',
+      cyan: '#0891b2',
+      white: '#f2f1ed',
+      brightBlack: '#68665f',
+      brightRed: '#ef4444',
+      brightGreen: '#22c55e',
+      brightYellow: '#eab308',
+      brightBlue: '#3b82f6',
+      brightMagenta: '#a855f7',
+      brightCyan: '#06b6d4',
+      brightWhite: '#ffffff',
+    };
+  }
+  return {
+    background: '#0d1117',
+    foreground: '#e6edf3',
+    cursor: '#58a6ff',
+    selectionBackground: 'rgba(88, 166, 255, 0.3)',
+  };
+}
 
 export interface TerminalTabProps {
   projectPath: string | null;
@@ -13,6 +50,8 @@ export const TerminalTab: React.FC<TerminalTabProps> = ({ projectPath, isActive 
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const disposedRef = useRef(false);
+  const rafIdRef = useRef<number | null>(null);
 
   const [status, setStatus] = useState<'connecting' | 'connected' | 'closed' | 'error'>(
     'connecting'
@@ -20,34 +59,43 @@ export const TerminalTab: React.FC<TerminalTabProps> = ({ projectPath, isActive 
   const [reconnectSeq, setReconnectSeq] = useState(0);
 
   const sendResize = useCallback(() => {
-    const term = termRef.current;
-    const fitAddon = fitAddonRef.current;
-    const ws = wsRef.current;
-    if (!term || !fitAddon) return;
-    try {
-      fitAddon.fit();
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-      }
-    } catch {
-      // Ignore fit errors when container is collapsed or hidden
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
     }
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      if (disposedRef.current) return;
+      const container = containerRef.current;
+      const term = termRef.current;
+      const fitAddon = fitAddonRef.current;
+      const ws = wsRef.current;
+      if (!container || !term || !fitAddon) return;
+      if (!container.isConnected || container.clientWidth <= 0 || container.clientHeight <= 0) {
+        return;
+      }
+      try {
+        fitAddon.fit();
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+        }
+      } catch {
+        // Ignore fit errors when container is collapsed or renderer is not ready
+      }
+    });
   }, []);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    disposedRef.current = false;
+
     const term = new Terminal({
       cursorBlink: true,
       fontSize: 13,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-      theme: {
-        background: '#0d1117',
-        foreground: '#e6edf3',
-        cursor: '#58a6ff',
-        selectionBackground: 'rgba(88, 166, 255, 0.3)',
-      },
+      theme: getTerminalTheme(isLightTheme()),
       convertEol: false,
     });
 
@@ -57,11 +105,7 @@ export const TerminalTab: React.FC<TerminalTabProps> = ({ projectPath, isActive 
     termRef.current = term;
     fitAddonRef.current = fitAddon;
 
-    try {
-      fitAddon.fit();
-    } catch {
-      // Container might not have layout yet
-    }
+    sendResize();
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const cwdParam = projectPath ? `?cwd=${encodeURIComponent(projectPath)}` : '';
@@ -109,7 +153,21 @@ export const TerminalTab: React.FC<TerminalTabProps> = ({ projectPath, isActive 
     });
     resizeObserver.observe(container);
 
+    const themeObserver = new MutationObserver(() => {
+      term.options.theme = getTerminalTheme(isLightTheme());
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+
     return () => {
+      disposedRef.current = true;
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      themeObserver.disconnect();
       resizeObserver.disconnect();
       dataDisposable.dispose();
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
@@ -139,7 +197,7 @@ export const TerminalTab: React.FC<TerminalTabProps> = ({ projectPath, isActive 
         flexDirection: 'column',
         height: '100%',
         minHeight: 0,
-        background: '#0d1117',
+        background: 'var(--bg-panel, #0d1117)',
       }}
     >
       <div
