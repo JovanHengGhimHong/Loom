@@ -1,0 +1,136 @@
+import type {
+  ApiUsageSummary,
+  ExecutionMode,
+  MaskedHarnessConfig,
+  Message,
+  Project,
+  ProviderName,
+  Thread,
+  UpdateHarnessConfigPayload,
+  UsageProbeResult,
+} from './types';
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+    ...init,
+  });
+
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      const body = await res.json();
+      if (body && typeof body.error === 'string') {
+        detail = body.error;
+      } else if (body && typeof body.message === 'string') {
+        detail = body.message;
+      }
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(detail);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  return (await res.json()) as T;
+}
+
+export const api = {
+  health(): Promise<{ ok: boolean }> {
+    return request('/api/health');
+  },
+
+  listProjects(): Promise<Project[]> {
+    return request('/api/projects');
+  },
+
+  createProject(payload: { name: string; path: string }): Promise<Project> {
+    return request('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteProject(projectId: string): Promise<void> {
+    return request(`/api/projects/${encodeURIComponent(projectId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  listThreads(projectId: string): Promise<Thread[]> {
+    return request(`/api/projects/${encodeURIComponent(projectId)}/threads`);
+  },
+
+  createThread(
+    projectId: string,
+    payload: { title?: string; provider?: ProviderName } = {},
+  ): Promise<Thread> {
+    return request(`/api/projects/${encodeURIComponent(projectId)}/threads`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  forkThread(
+    threadId: string,
+    payload: { fromMessageId: string; title?: string },
+  ): Promise<Thread> {
+    return request(`/api/threads/${encodeURIComponent(threadId)}/fork`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  listMessages(threadId: string): Promise<Message[]> {
+    return request(`/api/threads/${encodeURIComponent(threadId)}/messages`);
+  },
+
+  sendMessage(
+    threadId: string,
+    payload: {
+      content: string;
+      provider?: ProviderName;
+      mode?: ExecutionMode;
+      confirmApiFallback?: boolean;
+    },
+  ): Promise<{ userMessage: Message }> {
+    return request(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  cancelThread(threadId: string): Promise<{ ok: boolean }> {
+    return request(`/api/threads/${encodeURIComponent(threadId)}/cancel`, {
+      method: 'POST',
+    });
+  },
+
+  probeUsage(provider: ProviderName): Promise<UsageProbeResult> {
+    return request('/api/usage/probe', {
+      method: 'POST',
+      body: JSON.stringify({ provider }),
+    });
+  },
+
+  getApiUsageSummary(): Promise<ApiUsageSummary> {
+    return request('/api/usage/api-summary');
+  },
+
+  getConfig(): Promise<MaskedHarnessConfig> {
+    return request('/api/config');
+  },
+
+  updateConfig(payload: UpdateHarnessConfigPayload): Promise<MaskedHarnessConfig> {
+    return request('/api/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+};

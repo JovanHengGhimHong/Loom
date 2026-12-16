@@ -1,0 +1,101 @@
+export type ProviderName = 'claude' | 'agy';
+export type ExecutionMode = 'cli' | 'api';
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  createdAt: string;
+}
+
+export interface Thread {
+  id: string;
+  projectId: string;
+  parentThreadId: string | null;
+  forkFromMessageId: string | null;
+  title: string;
+  provider: ProviderName;
+  cliSessionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string }
+  | { type: 'tool_use'; id: string; name: string; input: unknown }
+  | { type: 'tool_result'; toolUseId: string; content: string; isError?: boolean };
+
+export interface Message {
+  id: string;
+  threadId: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  blocks: ContentBlock[];
+  createdAt: string;
+}
+
+export type ChatStreamEvent =
+  | { type: 'text_delta'; text: string }
+  | { type: 'thinking_delta'; text: string }
+  | { type: 'tool_use'; id: string; name: string; input: unknown }
+  | { type: 'tool_result'; toolUseId: string; content: string; isError?: boolean }
+  | { type: 'session'; cliSessionId: string }
+  | { type: 'usage'; inputTokens?: number; outputTokens?: number; costUsd?: number }
+  | {
+      type: 'quota_exhausted';
+      provider: ProviderName;
+      reason: string;
+      hasApiKey: boolean;
+    }
+  | { type: 'done'; message: Message }
+  | { type: 'error'; message: string };
+
+export interface UsageProbeResult {
+  provider: ProviderName;
+  ok: boolean;
+  parsed?: unknown;
+  rawOutput: string;
+  error?: string;
+  checkedAt: string;
+}
+
+export interface ApiUsageSummary {
+  totalCostUsd: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  byProvider: Record<
+    string,
+    { costUsd: number; inputTokens: number; outputTokens: number; runs: number }
+  >;
+}
+
+export interface VoiceConfig {
+  engine: 'web-speech' | 'gemini';
+  language?: string;
+}
+
+export interface MaskedProviderConfig {
+  cliPath?: string;
+  defaultModel?: string;
+  hasKey: boolean;
+  keyLast4?: string;
+}
+
+export interface MaskedHarnessConfig {
+  defaultProvider: ProviderName;
+  providers: {
+    claude: MaskedProviderConfig;
+    agy: MaskedProviderConfig;
+  };
+  voice?: VoiceConfig;
+}
+
+export interface UpdateHarnessConfigPayload {
+  defaultProvider?: ProviderName;
+  providers?: {
+    claude?: { cliPath?: string; apiKey?: string; defaultModel?: string };
+    agy?: { cliPath?: string; apiKey?: string; defaultModel?: string };
+  };
+  voice?: VoiceConfig;
+}

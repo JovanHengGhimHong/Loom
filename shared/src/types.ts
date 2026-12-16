@@ -1,0 +1,99 @@
+export type ProviderId = 'claude' | 'agy';
+
+export type ExecutionMode = 'cli' | 'api';
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  createdAt: string;
+}
+
+export interface Thread {
+  id: string;
+  projectId: string;
+  parentThreadId: string | null;
+  forkFromMessageId: string | null;
+  title: string;
+  provider: ProviderId;
+  cliSessionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string }
+  | { type: 'tool_use'; id: string; name: string; input: unknown }
+  | { type: 'tool_result'; toolUseId: string; content: string; isError?: boolean };
+
+export interface Message {
+  id: string;
+  threadId: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  blocks: ContentBlock[];
+  createdAt: string;
+}
+
+export type ChatStreamEvent =
+  | { type: 'text_delta'; text: string }
+  | { type: 'thinking_delta'; text: string }
+  | { type: 'tool_use'; id: string; name: string; input: unknown }
+  | { type: 'tool_result'; toolUseId: string; content: string; isError?: boolean }
+  | { type: 'session'; cliSessionId: string }
+  | { type: 'usage'; inputTokens?: number; outputTokens?: number; costUsd?: number }
+  | { type: 'quota_exhausted'; provider: ProviderId; reason: string; hasApiKey: boolean }
+  | { type: 'done'; message: Message }
+  | { type: 'error'; message: string };
+
+export interface UsageProbeResult {
+  provider: ProviderId;
+  ok: boolean;
+  parsed?: unknown;
+  rawOutput: string;
+  error?: string;
+  checkedAt: string;
+}
+
+export interface ApiUsageSummary {
+  totalCostUsd: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  byProvider: Record<
+    string,
+    {
+      costUsd: number;
+      inputTokens: number;
+      outputTokens: number;
+      runs: number;
+    }
+  >;
+}
+
+export interface VoiceConfig {
+  engine: 'web-speech' | 'gemini';
+  language?: string;
+}
+
+export interface FsNode {
+  name: string;
+  path: string;
+  isDir: boolean;
+  children?: FsNode[];
+}
+
+export interface ProviderConfig {
+  cliPath?: string;
+  apiKey?: string;
+  defaultModel?: string;
+}
+
+export interface HarnessConfig {
+  defaultProvider: ProviderId;
+  providers: {
+    claude: ProviderConfig;
+    agy: ProviderConfig;
+  };
+  voice?: VoiceConfig;
+}
