@@ -1,14 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
+  Archive,
   ChevronDown,
   ChevronRight,
   FolderGit2,
-  FolderPlus,
+  FolderOpen,
   GitBranch,
   MessageSquare,
+  MoreHorizontal,
+  Pencil,
+  Pin,
   Plus,
+  Settings,
   Trash2,
-  X,
 } from 'lucide-react';
 import type { Project, Thread } from '../types';
 
@@ -17,11 +21,16 @@ interface LeftSidebarProps {
   threadsByProject: Record<string, Thread[]>;
   activeProjectId: string | null;
   activeThreadId: string | null;
-  onSelectProject: (projectId: string) => void;
   onSelectThread: (projectId: string, threadId: string) => void;
-  onCreateProject: (name: string, path: string) => Promise<void>;
+  onOpenFolderPicker: () => void;
   onDeleteProject: (projectId: string) => Promise<void>;
   onCreateThread: (projectId: string) => Promise<void>;
+  onRenameThread: (threadId: string, title: string) => Promise<void>;
+  onTogglePinThread: (threadId: string, pinned: boolean) => Promise<void>;
+  onToggleArchiveThread: (threadId: string, archived: boolean) => Promise<void>;
+  onForkThreadFromSidebar: (threadId: string) => Promise<void>;
+  onDeleteThread: (threadId: string) => Promise<void>;
+  onOpenSettings: () => void;
 }
 
 interface ThreadTreeNode {
@@ -30,12 +39,18 @@ interface ThreadTreeNode {
 }
 
 function buildThreadTree(threads: Thread[]): ThreadTreeNode[] {
+  const sorted = [...threads].sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
+
   const byId = new Map<string, ThreadTreeNode>();
-  for (const t of threads) {
+  for (const t of sorted) {
     byId.set(t.id, { thread: t, children: [] });
   }
   const roots: ThreadTreeNode[] = [];
-  for (const t of threads) {
+  for (const t of sorted) {
     const node = byId.get(t.id)!;
     if (t.parentThreadId && byId.has(t.parentThreadId)) {
       byId.get(t.parentThreadId)!.children.push(node);
@@ -46,57 +61,86 @@ function buildThreadTree(threads: Thread[]): ThreadTreeNode[] {
   return roots;
 }
 
+interface ThreadMenuState {
+  thread: Thread;
+  x: number;
+  y: number;
+}
+
 export function LeftSidebar({
   projects,
   threadsByProject,
   activeProjectId,
   activeThreadId,
-  onSelectProject,
   onSelectThread,
-  onCreateProject,
+  onOpenFolderPicker,
   onDeleteProject,
   onCreateThread,
+  onRenameThread,
+  onTogglePinThread,
+  onToggleArchiveThread,
+  onForkThreadFromSidebar,
+  onDeleteThread,
+  onOpenSettings,
 }: LeftSidebarProps) {
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [projName, setProjName] = useState('');
-  const [projPath, setProjPath] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [expandedArchives, setExpandedArchives] = useState<Record<string, boolean>>({});
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [menuState, setMenuState] = useState<ThreadMenuState | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuState) return;
+    const onMouseDown = (e: globalThis.MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuState(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuState(null);
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuState]);
 
   const toggleCollapse = (projectId: string) => {
     setCollapsedProjects((prev) => ({ ...prev, [projectId]: !prev[projectId] }));
   };
 
-  const handleAddSubmit = async (e: React.FormEvent) => {
+  const openThreadMenu = (e: MouseEvent, thread: Thread) => {
     e.preventDefault();
-    const name = projName.trim();
-    const path = projPath.trim();
-    if (!name || !path) {
-      setFormError('Both project name and absolute folder path are required.');
-      return;
-    }
-    setSubmitting(true);
-    setFormError(null);
-    try {
-      await onCreateProject(name, path);
-      setProjName('');
-      setProjPath('');
-      setShowAddModal(false);
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to create project');
-    } finally {
-      setSubmitting(false);
+    e.stopPropagation();
+    const x = Math.min(e.clientX, window.innerWidth - 190);
+    const y = Math.min(e.clientY, window.innerHeight - 210);
+    setMenuState({ thread, x, y });
+  };
+
+  const commitRename = async (thread: Thread) => {
+    const trimmed = renameValue.trim();
+    setRenamingId(null);
+    if (trimmed && trimmed !== thread.title) {
+      await onRenameThread(thread.id, trimmed);
     }
   };
 
   const renderThreadNode = (projectId: string, node: ThreadTreeNode, isChild: boolean) => {
     const isActive = node.thread.id === activeThreadId;
+    const isRenaming = renamingId === node.thread.id;
+
     return (
       <div key={node.thread.id} className="thread-node">
         <div
           className={`thread-row ${isActive ? 'active' : ''} ${isChild ? 'thread-fork-row' : ''}`}
-          onClick={() => onSelectThread(projectId, node.thread.id)}
+          onClick={() => {
+            if (!isRenaming) onSelectThread(projectId, node.thread.id);
+          }}
+          onContextMenu={(e) => openThreadMenu(e, node.thread)}
           title={node.thread.title}
         >
           {isChild ? (
@@ -104,27 +148,56 @@ export function LeftSidebar({
           ) : (
             <MessageSquare size={13} style={{ flexShrink: 0 }} />
           )}
-          <span className="thread-title">{node.thread.title || 'Untitled Chat'}</span>
-          {node.thread.worktreePath && (
+
+          {isRenaming ? (
+            <input
+              className="thread-rename-input"
+              value={renameValue}
+              autoFocus
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onBlur={() => void commitRename(node.thread)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void commitRename(node.thread);
+                } else if (e.key === 'Escape') {
+                  setRenamingId(null);
+                }
+              }}
+            />
+          ) : (
+            <span className="thread-title">{node.thread.title || 'Untitled Chat'}</span>
+          )}
+
+          {node.thread.pinned && !isRenaming && (
+            <Pin
+              size={11}
+              style={{ flexShrink: 0, color: 'var(--accent)' }}
+              aria-label="Pinned"
+            />
+          )}
+
+          {node.thread.worktreePath && !isRenaming && (
             <span
               title={`Isolated git worktree: ${node.thread.worktreePath}`}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-                padding: '1px 5px',
-                borderRadius: 4,
-                fontSize: 10,
-                fontWeight: 600,
-                background: 'rgba(106, 169, 255, 0.14)',
-                color: 'var(--accent)',
-                border: '1px solid rgba(106, 169, 255, 0.35)',
-                flexShrink: 0,
-              }}
+              className="wt-badge"
             >
               <FolderGit2 size={10} />
               <span>wt</span>
             </span>
+          )}
+
+          {!isRenaming && (
+            <button
+              type="button"
+              className="thread-more-btn"
+              onClick={(e) => openThreadMenu(e, node.thread)}
+              title="Chat actions"
+              aria-label="Chat actions"
+            >
+              <MoreHorizontal size={13} />
+            </button>
           )}
         </div>
         {node.children.length > 0 && (
@@ -139,85 +212,102 @@ export function LeftSidebar({
   return (
     <>
       <div className="sidebar-header">
-        <div className="sidebar-brand">
-          <span className="sidebar-brand-dot" />
-          <span>Agentic Harness</span>
-        </div>
         <button
           className="icon-btn primary"
-          onClick={() => {
-            setFormError(null);
-            setShowAddModal(true);
-          }}
-          title="Add Project"
+          onClick={onOpenFolderPicker}
+          title="Open Folder"
+          style={{ width: '100%', justifyContent: 'center', padding: '6px 10px' }}
         >
-          <FolderPlus size={14} />
-          <span>Add</span>
+          <FolderOpen size={14} />
+          <span>Open Folder</span>
         </button>
       </div>
 
       <div className="sidebar-body">
         {projects.length === 0 ? (
           <div className="sidebar-empty">
-            No projects yet. Click <strong>Add</strong> to register a local repository folder.
+            No folders open yet. Click <strong>Open Folder</strong> to start working in a repository.
           </div>
         ) : (
           projects.map((project) => {
             const isCollapsed = Boolean(collapsedProjects[project.id]);
             const isActiveProj = project.id === activeProjectId;
-            const threads = threadsByProject[project.id] ?? [];
-            const tree = buildThreadTree(threads);
+            const allThreads = threadsByProject[project.id] ?? [];
+            const activeThreads = allThreads.filter((t) => !t.archived);
+            const archivedThreads = allThreads.filter((t) => t.archived);
+            const tree = buildThreadTree(activeThreads);
+            const isConfirmingRemove = confirmRemoveId === project.id;
+            const archiveOpen = Boolean(expandedArchives[project.id]);
 
             return (
               <div key={project.id} className="project-group">
                 <div
                   className={`project-row ${isActiveProj ? 'active' : ''}`}
-                  onClick={() => onSelectProject(project.id)}
+                  onClick={() => toggleCollapse(project.id)}
+                  title={project.path}
                 >
-                  <button
-                    className="icon-btn"
-                    style={{ padding: 2 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleCollapse(project.id);
-                    }}
-                    title={isCollapsed ? 'Expand' : 'Collapse'}
-                  >
+                  <span style={{ display: 'inline-flex', padding: 2, color: 'var(--text-muted)' }}>
                     {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                  </button>
+                  </span>
                   <div className="project-info">
                     <div className="project-name">{project.name}</div>
-                    <div className="project-path" title={project.path}>
-                      {project.path}
-                    </div>
+                    <div className="project-path">{project.path}</div>
                   </div>
                   <div className="project-actions">
-                    <button
-                      className="icon-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void onCreateThread(project.id);
-                      }}
-                      title="New Chat"
-                    >
-                      <Plus size={13} />
-                    </button>
-                    <button
-                      className="icon-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void onDeleteProject(project.id);
-                      }}
-                      title="Remove Project"
-                    >
-                      <Trash2 size={13} />
-                    </button>
+                    {isConfirmingRemove ? (
+                      <>
+                        <button
+                          className="confirm-remove-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmRemoveId(null);
+                            void onDeleteProject(project.id);
+                          }}
+                        >
+                          Remove
+                        </button>
+                        <button
+                          className="confirm-cancel-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmRemoveId(null);
+                          }}
+                          title="Cancel"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          className="icon-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCollapsedProjects((prev) => ({ ...prev, [project.id]: false }));
+                            void onCreateThread(project.id);
+                          }}
+                          title="New Chat"
+                        >
+                          <Plus size={13} />
+                        </button>
+                        <button
+                          className="icon-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmRemoveId(project.id);
+                          }}
+                          title="Remove Folder"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
                 {!isCollapsed && (
                   <div className="thread-list">
-                    {tree.length === 0 ? (
+                    {tree.length === 0 && archivedThreads.length === 0 ? (
                       <div
                         style={{
                           fontSize: 11.5,
@@ -228,7 +318,35 @@ export function LeftSidebar({
                         No chats yet
                       </div>
                     ) : (
-                      tree.map((node) => renderThreadNode(project.id, node, false))
+                      <>
+                        {tree.map((node) => renderThreadNode(project.id, node, false))}
+                        {archivedThreads.length > 0 && (
+                          <div style={{ marginTop: 4 }}>
+                            <button
+                              type="button"
+                              className="archive-toggle-btn"
+                              onClick={() =>
+                                setExpandedArchives((prev) => ({
+                                  ...prev,
+                                  [project.id]: !prev[project.id],
+                                }))
+                              }
+                            >
+                              {archiveOpen ? (
+                                <ChevronDown size={12} />
+                              ) : (
+                                <ChevronRight size={12} />
+                              )}
+                              <Archive size={11} />
+                              <span>Archived ({archivedThreads.length})</span>
+                            </button>
+                            {archiveOpen &&
+                              buildThreadTree(archivedThreads).map((node) =>
+                                renderThreadNode(project.id, node, false),
+                              )}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -238,50 +356,88 @@ export function LeftSidebar({
         )}
       </div>
 
-      {showAddModal && (
-        <div className="modal-backdrop" onClick={() => setShowAddModal(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 className="modal-title">Add Project</h3>
-              <button className="icon-btn" onClick={() => setShowAddModal(false)}>
-                <X size={15} />
-              </button>
-            </div>
-            <form onSubmit={handleAddSubmit}>
-              <div className="form-field">
-                <label className="form-label">Project Name</label>
-                <input
-                  className="form-input"
-                  placeholder="my-service"
-                  value={projName}
-                  onChange={(e) => setProjName(e.target.value)}
-                  autoFocus
-                />
-              </div>
-              <div className="form-field">
-                <label className="form-label">Absolute Folder Path</label>
-                <input
-                  className="form-input mono"
-                  placeholder="C:\Users\...\my-service"
-                  value={projPath}
-                  onChange={(e) => setProjPath(e.target.value)}
-                />
-              </div>
-              {formError && <div className="composer-error">{formError}</div>}
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setShowAddModal(false)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="btn primary" disabled={submitting}>
-                  {submitting ? 'Adding...' : 'Add Project'}
-                </button>
-              </div>
-            </form>
-          </div>
+      <div className="sidebar-footer">
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={onOpenSettings}
+          title="Settings"
+          aria-label="Settings"
+          style={{ width: '100%', justifyContent: 'flex-start', padding: '6px 8px' }}
+        >
+          <Settings size={15} />
+          <span>Settings</span>
+        </button>
+      </div>
+
+      {menuState && (
+        <div
+          ref={menuRef}
+          className="context-menu"
+          style={{ top: menuState.y, left: menuState.x }}
+        >
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              const t = menuState.thread;
+              setMenuState(null);
+              setRenameValue(t.title);
+              setRenamingId(t.id);
+            }}
+          >
+            <Pencil size={13} />
+            <span>Rename</span>
+          </button>
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              const t = menuState.thread;
+              setMenuState(null);
+              void onTogglePinThread(t.id, !t.pinned);
+            }}
+          >
+            <Pin size={13} />
+            <span>{menuState.thread.pinned ? 'Unpin' : 'Pin'}</span>
+          </button>
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              const t = menuState.thread;
+              setMenuState(null);
+              void onForkThreadFromSidebar(t.id);
+            }}
+          >
+            <GitBranch size={13} />
+            <span>Fork</span>
+          </button>
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              const t = menuState.thread;
+              setMenuState(null);
+              void onToggleArchiveThread(t.id, !t.archived);
+            }}
+          >
+            <Archive size={13} />
+            <span>{menuState.thread.archived ? 'Unarchive' : 'Archive'}</span>
+          </button>
+          <div className="context-menu-divider" />
+          <button
+            type="button"
+            className="context-menu-item danger"
+            onClick={() => {
+              const t = menuState.thread;
+              setMenuState(null);
+              void onDeleteThread(t.id);
+            }}
+          >
+            <Trash2 size={13} />
+            <span>Delete</span>
+          </button>
         </div>
       )}
     </>
