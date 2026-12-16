@@ -48,6 +48,13 @@ export type ChatStreamEvent =
       reason: string;
       hasApiKey: boolean;
     }
+  | {
+      type: 'worker_done';
+      workerId: string;
+      role: string;
+      status: WorkerStatus;
+      summary: string;
+    }
   | { type: 'done'; message: Message }
   | { type: 'error'; message: string };
 
@@ -99,3 +106,37 @@ export interface UpdateHarnessConfigPayload {
   };
   voice?: VoiceConfig;
 }
+
+export type WorkerKind = 'task' | 'subagent';
+export type WorkerStatus = 'running' | 'done' | 'failed' | 'cancelled';
+
+export interface WorkerRecord {
+  id: string;
+  kind: WorkerKind;
+  label: string;
+  role?: string;
+  command?: string;
+  prompt?: string;
+  provider?: ProviderName;
+  cwd: string;
+  threadId?: string | null;
+  status: WorkerStatus;
+  logs: string[];
+  summary?: string;
+  exitCode?: number | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt?: string | null;
+}
+
+export type WorkerWsEvent =
+  | { type: 'snapshot'; workers: WorkerRecord[] }
+  | { type: 'worker_update'; worker: WorkerRecord }
+  | { type: 'worker_log'; workerId: string; chunk: string }
+  | {
+      type: 'worker_done';
+      workerId: string;
+      role: string;
+      status: WorkerStatus;
+      summary: string;
+    };

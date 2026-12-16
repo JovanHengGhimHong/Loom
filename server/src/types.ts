@@ -36,6 +36,29 @@ export interface Message {
   createdAt: string;
 }
 
+export type WorkerKind = 'task' | 'subagent';
+
+export type WorkerStatus = 'running' | 'done' | 'failed' | 'cancelled';
+
+export interface WorkerRecord {
+  id: string;
+  kind: WorkerKind;
+  label: string;
+  role?: string;
+  command?: string;
+  prompt?: string;
+  provider?: ProviderId;
+  cwd: string;
+  threadId?: string | null;
+  status: WorkerStatus;
+  logs: string[];
+  summary?: string;
+  exitCode?: number | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt?: string | null;
+}
+
 export type ChatStreamEvent =
   | { type: 'text_delta'; text: string }
   | { type: 'thinking_delta'; text: string }
@@ -44,6 +67,7 @@ export type ChatStreamEvent =
   | { type: 'session'; cliSessionId: string }
   | { type: 'usage'; inputTokens?: number; outputTokens?: number; costUsd?: number }
   | { type: 'quota_exhausted'; provider: ProviderId; reason: string; hasApiKey: boolean }
+  | { type: 'worker_done'; workerId: string; role: string; status: WorkerStatus; summary: string }
   | { type: 'done'; message: Message }
   | { type: 'error'; message: string };
 
