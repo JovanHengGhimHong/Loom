@@ -53,6 +53,7 @@ interface ChatPaneProps {
   permissionMode: PermissionMode;
   onProviderChange: (provider: ProviderName) => void;
   onModelChange: (model: string) => void;
+  onModelSelect?: (provider: ProviderName, model: string) => void;
   onPermissionModeChange: (mode: PermissionMode) => void;
   onSelectProject: (projectId: string) => void;
   leftOpen: boolean;
@@ -60,7 +61,7 @@ interface ChatPaneProps {
   onToggleLeft: () => void;
   onToggleRight: () => void;
   onOpenFolderPicker: () => void;
-  onEnsureThread: (provider: ProviderName) => Promise<Thread | null>;
+  onEnsureThread: (provider: ProviderName, model?: string) => Promise<Thread | null>;
   onForkCreated: (forkedThread: Thread) => void;
   onOpenFile: (path: string) => void;
   onStreamingChange?: (threadId: string, isStreaming: boolean) => void;
@@ -359,6 +360,7 @@ export function ChatPane({
   permissionMode,
   onProviderChange,
   onModelChange,
+  onModelSelect,
   onPermissionModeChange,
   onSelectProject,
   leftOpen,
@@ -577,7 +579,7 @@ export function ChatPane({
         return;
       }
 
-      const targetThread = thread ?? (await onEnsureThread(selectedProvider));
+      const targetThread = thread ?? (await onEnsureThread(selectedProvider, selectedModel));
       if (!targetThread) return;
 
       setError(null);
@@ -663,8 +665,12 @@ export function ChatPane({
   };
 
   const handleSelectModel = (nextProvider: ProviderName, nextModel: string) => {
-    onProviderChange(nextProvider);
-    onModelChange(nextModel);
+    if (onModelSelect) {
+      onModelSelect(nextProvider, nextModel);
+    } else {
+      onProviderChange(nextProvider);
+      onModelChange(nextModel);
+    }
   };
 
   const headerBar = (
@@ -700,32 +706,6 @@ export function ChatPane({
       </div>
 
       <div className="chat-header-right">
-        <button
-          type="button"
-          className={`mode-badge ${executionMode === 'api' ? 'api' : 'cli'}`}
-          onClick={() => {
-            if (executionMode === 'cli') {
-              setQuotaWarning({
-                fallbackReason: 'manual',
-                provider: selectedProvider,
-                reason: '',
-                hasApiKey: true,
-              });
-            } else {
-              setExecutionMode('cli');
-              setQuotaWarning(null);
-            }
-          }}
-          title={
-            executionMode === 'cli'
-              ? 'Using CLI Subscription (click to switch to API Key)'
-              : 'Using API Key fallback (click to switch back to CLI Subscription)'
-          }
-        >
-          <span className={`provider-dot ${streaming ? 'streaming' : ''}`} />
-          <span>{executionMode === 'cli' ? 'CLI Subscription' : 'API Key'}</span>
-        </button>
-
         <button
           type="button"
           className={`icon-btn ${rightOpen ? 'active-toggle' : ''}`}

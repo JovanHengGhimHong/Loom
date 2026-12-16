@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { KeyRound, Mic, Monitor, Moon, Palette, Play, Plug, Plus, Settings, Sliders, Sun, Trash2, X } from 'lucide-react';
+import { Mic, Monitor, Moon, Palette, Play, Plug, Plus, Settings, Sliders, Sun, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import { applyTheme, getStoredTheme, type ThemePreference } from '../theme';
-import { FALLBACK_MODELS } from './ModelSelector';
 import type {
   MaskedHarnessConfig,
   McpServerConfig,
   McpTestResult,
   MergedMcpResponse,
-  ModelCatalog,
-  ProviderName,
 } from '../types';
 
-type SettingsTab = 'general' | 'appearance' | 'keys' | 'voice' | 'mcp';
+type SettingsTab = 'general' | 'appearance' | 'voice' | 'mcp';
 type McpScopeTab = 'global' | 'project' | 'merged';
 
 interface SettingsModalProps {
@@ -35,22 +32,8 @@ export function SettingsModal({
   const [savedNotice, setSavedNotice] = useState(false);
 
   // Config state
-  const [defaultProvider, setDefaultProvider] = useState<ProviderName>('agy');
   const [claudeCliPath, setClaudeCliPath] = useState('');
-  const [claudeModel, setClaudeModel] = useState('');
-  const [claudeKey, setClaudeKey] = useState('');
-  const [claudeKeyInfo, setClaudeKeyInfo] = useState<{ hasKey: boolean; last4?: string }>({
-    hasKey: false,
-  });
-
   const [agyCliPath, setAgyCliPath] = useState('');
-  const [agyModel, setAgyModel] = useState('gemini-4-neon-medium');
-  const [agyKey, setAgyKey] = useState('');
-  const [agyKeyInfo, setAgyKeyInfo] = useState<{ hasKey: boolean; last4?: string }>({
-    hasKey: false,
-  });
-
-  const [modelCatalog, setModelCatalog] = useState<ModelCatalog>(FALLBACK_MODELS);
   const [voiceEngine, setVoiceEngine] = useState<'web-speech' | 'gemini'>('web-speech');
   const [themePref, setThemePref] = useState<ThemePreference>(() => getStoredTheme());
 
@@ -74,33 +57,14 @@ export function SettingsModal({
 
   useEffect(() => {
     api
-      .getModels()
-      .then((catalog) => {
-        if (catalog && Array.isArray(catalog.agy) && Array.isArray(catalog.claude)) {
-          setModelCatalog(catalog);
-        }
-      })
-      .catch(() => {
-        // keep built-in fallback
-      });
-
-    api
       .getConfig()
       .then((cfg) => {
-        setDefaultProvider(cfg.defaultProvider ?? 'agy');
         setClaudeCliPath(cfg.providers.claude.cliPath ?? '');
-        setClaudeModel(cfg.providers.claude.defaultModel ?? '');
-        setClaudeKeyInfo({
-          hasKey: cfg.providers.claude.hasKey,
-          last4: cfg.providers.claude.keyLast4,
-        });
         setAgyCliPath(cfg.providers.agy.cliPath ?? '');
-        setAgyModel(cfg.providers.agy.defaultModel ?? '');
-        setAgyKeyInfo({
-          hasKey: cfg.providers.agy.hasKey,
-          last4: cfg.providers.agy.keyLast4,
-        });
         setVoiceEngine(cfg.voice?.engine ?? 'web-speech');
+        if (cfg.theme === 'dark' || cfg.theme === 'light' || cfg.theme === 'system') {
+          setThemePref(cfg.theme);
+        }
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : 'Failed to load settings');
@@ -134,30 +98,16 @@ export function SettingsModal({
     setSavedNotice(false);
     try {
       const updated = await api.updateConfig({
-        defaultProvider,
+        theme: themePref,
         providers: {
           claude: {
             cliPath: claudeCliPath.trim() || undefined,
-            defaultModel: claudeModel.trim() || undefined,
-            ...(claudeKey.trim() ? { apiKey: claudeKey.trim() } : {}),
           },
           agy: {
             cliPath: agyCliPath.trim() || undefined,
-            defaultModel: agyModel.trim() || undefined,
-            ...(agyKey.trim() ? { apiKey: agyKey.trim() } : {}),
           },
         },
         voice: { engine: voiceEngine },
-      });
-      setClaudeKey('');
-      setAgyKey('');
-      setClaudeKeyInfo({
-        hasKey: updated.providers.claude.hasKey,
-        last4: updated.providers.claude.keyLast4,
-      });
-      setAgyKeyInfo({
-        hasKey: updated.providers.agy.hasKey,
-        last4: updated.providers.agy.keyLast4,
       });
       setSavedNotice(true);
       onSaved?.(updated);
@@ -166,6 +116,14 @@ export function SettingsModal({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleThemeSelect = (nextTheme: ThemePreference) => {
+    setThemePref(nextTheme);
+    applyTheme(nextTheme);
+    void api.updateConfig({ theme: nextTheme }).catch(() => {
+      // localStorage already updated
+    });
   };
 
   const currentServers: Record<string, McpServerConfig> = mcpData
@@ -339,7 +297,7 @@ export function SettingsModal({
             onClick={() => setActiveTab('general')}
           >
             <Sliders size={13} />
-            <span>General &amp; Models</span>
+            <span>General</span>
           </button>
           <button
             type="button"
@@ -348,14 +306,6 @@ export function SettingsModal({
           >
             <Palette size={13} />
             <span>Appearance</span>
-          </button>
-          <button
-            type="button"
-            className={`settings-tab ${activeTab === 'keys' ? 'active' : ''}`}
-            onClick={() => setActiveTab('keys')}
-          >
-            <KeyRound size={13} />
-            <span>API Keys</span>
           </button>
           <button
             type="button"
@@ -381,7 +331,7 @@ export function SettingsModal({
               <div className="settings-group" style={{ marginTop: 0 }}>
                 <div className="tool-section-label">Theme</div>
                 <p style={{ margin: '0 0 12px 0', fontSize: 12, color: 'var(--text-muted)' }}>
-                  Choose how Agentic Harness looks. Changes apply immediately.
+                  Choose how Agentic Harness looks. Changes apply immediately and persist across sessions.
                 </p>
                 <div className="theme-cards-grid">
                   {(
@@ -398,10 +348,7 @@ export function SettingsModal({
                         key={opt.id}
                         type="button"
                         className={`theme-card ${isActive ? 'active' : ''}`}
-                        onClick={() => {
-                          setThemePref(opt.id);
-                          applyTheme(opt.id);
-                        }}
+                        onClick={() => handleThemeSelect(opt.id)}
                       >
                         <Icon size={18} style={{ color: isActive ? 'var(--accent)' : 'var(--text-muted)' }} />
                         <div style={{ fontWeight: 600, fontSize: 12.5 }}>{opt.label}</div>
@@ -701,35 +648,13 @@ export function SettingsModal({
             <form onSubmit={handleSaveConfig}>
               {activeTab === 'general' && (
                 <>
-                  <div className="form-field">
-                    <label className="form-label">Default Provider</label>
-                    <select
-                      className="form-input"
-                      value={defaultProvider}
-                      onChange={(e) => setDefaultProvider(e.target.value as ProviderName)}
-                    >
-                      <option value="agy">Antigravity (CLI + Gemini API fallback)</option>
-                      <option value="claude">Claude (CLI + Anthropic API fallback)</option>
-                    </select>
-                  </div>
+                  <p style={{ margin: '0 0 12px 0', fontSize: 12, color: 'var(--text-muted)' }}>
+                    Model selection is remembered per chat and defaults to your most recent chat.
+                  </p>
 
-                  <div className="settings-group">
-                    <div className="tool-section-label">Antigravity</div>
+                  <div className="settings-group" style={{ marginTop: 0 }}>
+                    <div className="tool-section-label">CLI Executables</div>
                     <div className="form-field">
-                      <label className="form-label">Default Model</label>
-                      <select
-                        className="form-input"
-                        value={agyModel || 'gemini-4-neon-medium'}
-                        onChange={(e) => setAgyModel(e.target.value)}
-                      >
-                        {(modelCatalog.agy ?? FALLBACK_MODELS.agy).map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="form-field" style={{ marginBottom: 0 }}>
                       <label className="form-label">Antigravity CLI Path (optional)</label>
                       <input
                         className="form-input mono"
@@ -738,24 +663,6 @@ export function SettingsModal({
                         onChange={(e) => setAgyCliPath(e.target.value)}
                       />
                     </div>
-                  </div>
-
-                  <div className="settings-group">
-                    <div className="tool-section-label">Claude</div>
-                    <div className="form-field">
-                      <label className="form-label">Default Model</label>
-                      <select
-                        className="form-input"
-                        value={claudeModel || 'claude-sonnet-5-5-medium'}
-                        onChange={(e) => setClaudeModel(e.target.value)}
-                      >
-                        {(modelCatalog.claude ?? FALLBACK_MODELS.claude).map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
                     <div className="form-field" style={{ marginBottom: 0 }}>
                       <label className="form-label">Claude CLI Path (optional)</label>
                       <input
@@ -763,54 +670,6 @@ export function SettingsModal({
                         placeholder="claude"
                         value={claudeCliPath}
                         onChange={(e) => setClaudeCliPath(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {activeTab === 'keys' && (
-                <>
-                  <div className="settings-group" style={{ marginTop: 0 }}>
-                    <div className="tool-section-label">Gemini API Key (Antigravity Fallback)</div>
-                    <div className="form-field" style={{ marginBottom: 0 }}>
-                      <label className="form-label">
-                        Key{' '}
-                        {agyKeyInfo.hasKey && (
-                          <span style={{ color: 'var(--success)' }}>
-                            (configured ••••{agyKeyInfo.last4 ?? ''})
-                          </span>
-                        )}
-                      </label>
-                      <input
-                        type="password"
-                        className="form-input mono"
-                        placeholder={agyKeyInfo.hasKey ? 'Leave blank to keep existing' : 'AIza...'}
-                        value={agyKey}
-                        onChange={(e) => setAgyKey(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="settings-group">
-                    <div className="tool-section-label">Anthropic API Key (Claude Fallback)</div>
-                    <div className="form-field" style={{ marginBottom: 0 }}>
-                      <label className="form-label">
-                        Key{' '}
-                        {claudeKeyInfo.hasKey && (
-                          <span style={{ color: 'var(--success)' }}>
-                            (configured ••••{claudeKeyInfo.last4 ?? ''})
-                          </span>
-                        )}
-                      </label>
-                      <input
-                        type="password"
-                        className="form-input mono"
-                        placeholder={
-                          claudeKeyInfo.hasKey ? 'Leave blank to keep existing' : 'sk-ant-...'
-                        }
-                        value={claudeKey}
-                        onChange={(e) => setClaudeKey(e.target.value)}
                       />
                     </div>
                   </div>
@@ -830,7 +689,7 @@ export function SettingsModal({
                       }
                     >
                       <option value="web-speech">Browser Web Speech API (instant, free)</option>
-                      <option value="gemini">Gemini Audio STT (uses Gemini API key)</option>
+                      <option value="gemini">Gemini Audio STT</option>
                     </select>
                   </div>
                 </div>

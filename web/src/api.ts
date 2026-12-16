@@ -87,7 +87,7 @@ export const api = {
 
   createThread(
     projectId: string,
-    payload: { title?: string; provider?: ProviderName } = {},
+    payload: { title?: string; provider?: ProviderName; model?: string } = {},
   ): Promise<Thread> {
     return request(`/api/projects/${encodeURIComponent(projectId)}/threads`, {
       method: 'POST',
