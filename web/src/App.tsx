@@ -3,6 +3,7 @@ import { api } from './api';
 import { ChatPane } from './components/ChatPane';
 import { LeftSidebar } from './components/LeftSidebar';
 import { RightPanel } from './components/right/RightPanel';
+import { WorkersBar } from './components/WorkersBar';
 import type { Project, Thread } from './types';
 
 export default function App() {
@@ -156,17 +157,23 @@ export default function App() {
         }}
       />
 
-      <main className="pane-center">
-        <ChatPane
-          project={activeProject}
-          thread={activeThread}
-          onForkCreated={handleForkCreated}
-          onOpenFile={handleOpenFile}
-          onThreadUpdated={() => {
-            if (activeProjectId) {
-              void loadThreadsForProject(activeProjectId);
-            }
-          }}
+      <main className="pane-center" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          <ChatPane
+            project={activeProject}
+            thread={activeThread}
+            onForkCreated={handleForkCreated}
+            onOpenFile={handleOpenFile}
+            onThreadUpdated={() => {
+              if (activeProjectId) {
+                void loadThreadsForProject(activeProjectId);
+              }
+            }}
+          />
+        </div>
+        <WorkersBar
+          projectPath={activeProject?.path ?? null}
+          threadId={activeThread?.id ?? null}
         />
       </main>
 

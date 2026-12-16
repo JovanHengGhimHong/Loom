@@ -8,6 +8,7 @@ import type {
   Thread,
   UpdateHarnessConfigPayload,
   UsageProbeResult,
+  WorkerRecord,
 } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -131,6 +132,45 @@ export const api = {
     return request('/api/config', {
       method: 'PUT',
       body: JSON.stringify(payload),
+    });
+  },
+
+  listWorkers(): Promise<WorkerRecord[]> {
+    return request('/api/workers');
+  },
+
+  getWorker(workerId: string): Promise<WorkerRecord> {
+    return request(`/api/workers/${encodeURIComponent(workerId)}`);
+  },
+
+  runBackgroundTask(payload: {
+    label?: string;
+    command: string;
+    cwd: string;
+    threadId?: string | null;
+  }): Promise<WorkerRecord> {
+    return request('/api/workers/task', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  spawnSubagent(payload: {
+    role?: string;
+    prompt: string;
+    provider?: ProviderName;
+    cwd: string;
+    threadId?: string | null;
+  }): Promise<WorkerRecord> {
+    return request('/api/workers/subagent', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  cancelWorker(workerId: string): Promise<{ ok: boolean; cancelled: boolean }> {
+    return request(`/api/workers/${encodeURIComponent(workerId)}/cancel`, {
+      method: 'POST',
     });
   },
 };
