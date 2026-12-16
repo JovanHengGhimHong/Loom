@@ -14,6 +14,8 @@ import {
   listMessagesByThread,
   listThreadsByProject,
   logUsage,
+  rewindThread,
+  updateThread,
   updateThreadProvider,
   updateThreadSession,
   updateThreadTitle,
@@ -23,7 +25,7 @@ import { runAgy } from '../runners/agy.js';
 import { runApiFallback } from '../runners/apiFallback.js';
 import { runClaude } from '../runners/claude.js';
 import { cancelThreadRun } from '../runners/shared.js';
-import type { ContentBlock, ExecutionMode, ProviderId } from '../types.js';
+import type { ContentBlock, ExecutionMode, PermissionMode, ProviderId } from '../types.js';
 import { broadcastToThread } from '../wsHub.js';
 
 export const threadsRouter = Router();
@@ -59,14 +61,78 @@ threadsRouter.post('/projects/:id/threads', (req, res) => {
   res.status(201).json(thread);
 });
 
-threadsRouter.delete('/threads/:id', (req, res) => {
-  cancelThreadRun(req.params.id);
-  const deleted = deleteThread(req.params.id);
-  if (!deleted) {
+threadsRouter.patch('/threads/:id', (req, res) => {
+  const body = req.body as
+    | { title?: unknown; pinned?: unknown; archived?: unknown }
+    | undefined;
+  const patch: { title?: string; pinned?: boolean; archived?: boolean } = {};
+  if (typeof body?.title === 'string' && body.title.trim()) {
+    patch.title = body.title.trim();
+  }
+  if (typeof body?.pinned === 'boolean') {
+    patch.pinned = body.pinned;
+  }
+  if (typeof body?.archived === 'boolean') {
+    patch.archived = body.archived;
+  }
+
+  const updated = updateThread(req.params.id, patch);
+  if (!updated) {
     res.status(404).json({ error: 'Thread not found.' });
     return;
   }
+  res.json(updated);
+});
+
+threadsRouter.delete('/threads/:id', (req, res) => {
+  cancelThreadRun(req.params.id);
+  const thread = getThreadById(req.params.id);
+  if (!thread) {
+    res.status(404).json({ error: 'Thread not found.' });
+    return;
+  }
+
+  if (thread.worktreePath) {
+    const project = getProjectById(thread.projectId);
+    const repoCwd = project?.path ?? path.dirname(thread.worktreePath);
+    try {
+      execFileSync('git', ['worktree', 'remove', '--force', thread.worktreePath], {
+        cwd: repoCwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch {
+      try {
+        execFileSync('git', ['worktree', 'prune'], {
+          cwd: repoCwd,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } catch {
+        // Ignore worktree prune errors on delete
+      }
+    }
+  }
+
+  deleteThread(req.params.id);
   res.json({ ok: true });
+});
+
+threadsRouter.post('/threads/:id/rewind', (req, res) => {
+  const body = req.body as { messageId?: unknown } | undefined;
+  const messageId = typeof body?.messageId === 'string' ? body.messageId.trim() : '';
+  if (!messageId) {
+    res.status(400).json({ error: 'messageId is required.' });
+    return;
+  }
+
+  cancelThreadRun(req.params.id);
+  const result = rewindThread(req.params.id, messageId);
+  if (!result) {
+    res.status(404).json({ error: 'Thread or message not found.' });
+    return;
+  }
+  res.json(result);
 });
 
 threadsRouter.post('/threads/:id/fork', (req, res) => {
@@ -206,7 +272,9 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
     | {
         content?: unknown;
         provider?: unknown;
+        model?: unknown;
         mode?: unknown;
+        permissionMode?: unknown;
         confirmApiFallback?: unknown;
       }
     | undefined;
@@ -219,10 +287,19 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
 
   const provider: ProviderId =
     body?.provider === 'agy' || body?.provider === 'claude' ? body.provider : thread.provider;
+  const requestedModel =
+    typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
   const mode: ExecutionMode = body?.mode === 'api' ? 'api' : 'cli';
+  const permissionMode: PermissionMode =
+    body?.permissionMode === 'request_review' ||
+    body?.permissionMode === 'auto_decide' ||
+    body?.permissionMode === 'turbo'
+      ? body.permissionMode
+      : 'auto_decide';
   const confirmApiFallback = body?.confirmApiFallback === true;
 
   const config = loadConfig(project.path);
+  const effectiveModel = requestedModel ?? config.providers[provider]?.defaultModel;
   const apiKey = resolveProviderApiKey(provider, config);
 
   if (mode === 'api') {
@@ -265,7 +342,7 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
       threadId: thread.id,
       provider,
       apiKey,
-      model: config.providers[provider]?.defaultModel,
+      model: effectiveModel,
       history: existingMessages,
       prompt: content,
       onEvent: (event) => {
@@ -320,6 +397,8 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
           prompt: promptToRun,
           cwd: effectiveCwd,
           cliPath: config.providers.agy.cliPath,
+          model: effectiveModel,
+          permissionMode,
           cliSessionId: effectiveSessionId,
           onEvent: (event) => {
             if (event.type === 'session' && event.cliSessionId) {
@@ -333,6 +412,8 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
           prompt: promptToRun,
           cwd: effectiveCwd,
           cliPath: config.providers.claude.cliPath,
+          model: effectiveModel,
+          permissionMode,
           cliSessionId: effectiveSessionId,
           onEvent: (event) => {
             if (event.type === 'session' && event.cliSessionId) {

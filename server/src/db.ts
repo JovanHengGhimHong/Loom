@@ -60,7 +60,9 @@ function loadState(): StateStore {
             forkFromMessageId: t.forkFromMessageId ?? null,
             worktreePath: t.worktreePath ?? null,
             cliSessionId: t.cliSessionId ?? null,
-            provider: t.provider === 'agy' ? 'agy' : 'claude',
+            provider: t.provider === 'claude' ? 'claude' : 'agy',
+            pinned: Boolean(t.pinned),
+            archived: Boolean(t.archived),
           }))
         : [],
       messages: Array.isArray(parsed.messages) ? parsed.messages : [],
@@ -168,8 +170,10 @@ export function createThread(params: {
     forkFromMessageId: params.forkFromMessageId ?? null,
     worktreePath: params.worktreePath ?? null,
     title: params.title?.trim() || 'New Chat',
-    provider: params.provider === 'agy' ? 'agy' : 'claude',
+    provider: params.provider === 'claude' ? 'claude' : 'agy',
     cliSessionId: params.cliSessionId ?? null,
+    pinned: false,
+    archived: false,
     createdAt: now,
     updatedAt: now,
   };
@@ -200,6 +204,52 @@ export function updateThreadTitle(threadId: string, title: string): void {
   thread.title = title;
   thread.updatedAt = new Date().toISOString();
   persistState();
+}
+
+export function updateThread(
+  threadId: string,
+  patch: { title?: string; pinned?: boolean; archived?: boolean }
+): Thread | null {
+  const thread = state.threads.find((t) => t.id === threadId);
+  if (!thread) return null;
+  if (typeof patch.title === 'string' && patch.title.trim()) {
+    thread.title = patch.title.trim();
+  }
+  if (typeof patch.pinned === 'boolean') {
+    thread.pinned = patch.pinned;
+  }
+  if (typeof patch.archived === 'boolean') {
+    thread.archived = patch.archived;
+  }
+  thread.updatedAt = new Date().toISOString();
+  persistState();
+  return { ...thread };
+}
+
+export function rewindThread(
+  threadId: string,
+  messageId: string
+): { removedContent: string; messages: Message[] } | null {
+  const thread = state.threads.find((t) => t.id === threadId);
+  if (!thread) return null;
+
+  const threadMessages = state.messages.filter((m) => m.threadId === threadId);
+  const targetIdx = threadMessages.findIndex((m) => m.id === messageId);
+  if (targetIdx === -1) return null;
+
+  const removedContent = threadMessages[targetIdx].content;
+  const idsToRemove = new Set(threadMessages.slice(targetIdx).map((m) => m.id));
+  state.messages = state.messages.filter((m) => !idsToRemove.has(m.id));
+
+  // Clear cliSessionId so the CLI does not replay truncated context on the next turn
+  thread.cliSessionId = null;
+  thread.updatedAt = new Date().toISOString();
+  persistState();
+
+  return {
+    removedContent,
+    messages: listMessagesByThread(threadId),
+  };
 }
 
 export function updateThreadWorktree(threadId: string, worktreePath: string | null): void {

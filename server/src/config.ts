@@ -21,13 +21,13 @@ const DEFAULT_VOICE_CONFIG: VoiceConfig = {
 };
 
 const DEFAULT_CONFIG: HarnessConfig = {
-  defaultProvider: 'claude',
+  defaultProvider: 'agy',
   providers: {
     claude: {
-      defaultModel: 'claude-sonnet-4-20250514',
+      defaultModel: 'claude-sonnet-5-5-medium',
     },
     agy: {
-      defaultModel: 'gemini-2.5-pro',
+      defaultModel: 'gemini-4-neon-medium',
     },
   },
   voice: { ...DEFAULT_VOICE_CONFIG },

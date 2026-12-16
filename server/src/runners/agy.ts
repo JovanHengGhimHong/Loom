@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import type { ChatStreamEvent, ContentBlock } from '../types.js';
+import type { ChatStreamEvent, ContentBlock, PermissionMode } from '../types.js';
 import {
   clearRunController,
   isQuotaExhaustedError,
@@ -12,6 +12,8 @@ export interface AgyRunOptions {
   prompt: string;
   cwd: string;
   cliPath?: string;
+  model?: string;
+  permissionMode?: PermissionMode;
   cliSessionId?: string | null;
   apiKey?: string;
   onEvent: (event: ChatStreamEvent) => void;
@@ -29,12 +31,23 @@ export interface AgyRunResult {
 }
 
 export function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
-  const { threadId, prompt, cwd, cliSessionId, apiKey, onEvent } = options;
+  const { threadId, prompt, cwd, model, permissionMode, cliSessionId, apiKey, onEvent } = options;
   const cliPath = options.cliPath?.trim() || 'agy';
   const controller = registerRunController(threadId);
 
   return new Promise<AgyRunResult>((resolve) => {
     const args: string[] = ['-p', prompt, '--output-format', 'stream-json'];
+    if (model?.trim()) {
+      args.push('--model', model.trim());
+    }
+    const effectivePerm: PermissionMode = permissionMode ?? 'auto_decide';
+    if (effectivePerm === 'request_review') {
+      args.push('--mode', 'plan');
+    } else if (effectivePerm === 'turbo') {
+      args.push('--dangerously-skip-permissions');
+    } else {
+      args.push('--mode', 'auto');
+    }
     if (cliSessionId) {
       args.push('--resume', cliSessionId);
     }
@@ -54,6 +67,7 @@ export function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
 
     const blocks: ContentBlock[] = [];
     const seenToolUseIds = new Set<string>();
+    const emittedToolResultIds = new Set<string>();
     let fullText = '';
     let detectedSessionId: string | null = cliSessionId ?? null;
     let inputTokens = 0;
@@ -98,21 +112,147 @@ export function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
     };
 
     const emitToolResult = (toolUseId: string, content: string, isError?: boolean) => {
+      if (emittedToolResultIds.has(toolUseId)) return;
+      emittedToolResultIds.add(toolUseId);
       blocks.push({ type: 'tool_result', toolUseId, content, isError });
       onEvent({ type: 'tool_result', toolUseId, content, isError });
+    };
+
+    const captureSession = (candidate: unknown) => {
+      if (typeof candidate === 'string' && candidate && candidate !== detectedSessionId) {
+        detectedSessionId = candidate;
+        onEvent({ type: 'session', cliSessionId: detectedSessionId });
+      }
+    };
+
+    const captureUsage = (usageObj: unknown) => {
+      if (!usageObj || typeof usageObj !== 'object') return;
+      const u = usageObj as Record<string, unknown>;
+      let updated = false;
+      if (typeof u.input_tokens === 'number') {
+        inputTokens = Math.max(inputTokens, u.input_tokens);
+        updated = true;
+      }
+      if (typeof u.output_tokens === 'number') {
+        outputTokens = Math.max(outputTokens, u.output_tokens);
+        updated = true;
+      }
+      if (typeof u.inputTokens === 'number') {
+        inputTokens = Math.max(inputTokens, u.inputTokens);
+        updated = true;
+      }
+      if (typeof u.outputTokens === 'number') {
+        outputTokens = Math.max(outputTokens, u.outputTokens);
+        updated = true;
+      }
+      if (updated) {
+        onEvent({ type: 'usage', inputTokens, outputTokens });
+      }
     };
 
     const handleParsedObject = (parsed: Record<string, unknown>) => {
       sawJsonEvent = true;
 
-      const sessionCandidate =
-        (typeof parsed.session_id === 'string' && parsed.session_id) ||
-        (typeof parsed.sessionId === 'string' && parsed.sessionId) ||
-        (typeof parsed.conversation_id === 'string' && parsed.conversation_id) ||
-        '';
-      if (sessionCandidate && sessionCandidate !== detectedSessionId) {
-        detectedSessionId = sessionCandidate;
-        onEvent({ type: 'session', cliSessionId: detectedSessionId });
+      captureSession(parsed.session_id ?? parsed.sessionId ?? parsed.conversation_id);
+
+      // Antigravity native stream-json schema uses `"event": "init" | "step_update" | "result"`
+      const nativeEvent = typeof parsed.event === 'string' ? parsed.event : '';
+      if (nativeEvent === 'init') {
+        if (parsed.init && typeof parsed.init === 'object') {
+          const initObj = parsed.init as Record<string, unknown>;
+          captureSession(initObj.conversation_id ?? initObj.session_id);
+        }
+        return;
+      }
+
+      if (nativeEvent === 'step_update' && parsed.step_update && typeof parsed.step_update === 'object') {
+        const su = parsed.step_update as Record<string, unknown>;
+        captureSession(su.conversation_id ?? su.session_id);
+        captureUsage(su.usage);
+
+        if (typeof su.thinking_delta === 'string' && su.thinking_delta) {
+          appendThinking(su.thinking_delta);
+        } else if (typeof su.thought_delta === 'string' && su.thought_delta) {
+          appendThinking(su.thought_delta);
+        }
+
+        if (typeof su.text_delta === 'string' && su.text_delta) {
+          appendText(su.text_delta);
+        }
+
+        const stepType = typeof su.step_type === 'string' ? su.step_type.toLowerCase() : '';
+        if (stepType === 'system_message') {
+          return;
+        }
+
+        const toolInfo =
+          su.tool_info && typeof su.tool_info === 'object'
+            ? (su.tool_info as Record<string, unknown>)
+            : null;
+        const isToolStep =
+          stepType === 'tool' ||
+          toolInfo !== null ||
+          (typeof su.tool_name === 'string' && su.tool_name.length > 0);
+
+        if (isToolStep) {
+          const toolId = `agy-step-${String(su.step_index ?? Date.now())}`;
+          const toolName =
+            (typeof su.tool_name === 'string' && su.tool_name) ||
+            (typeof toolInfo?.name === 'string' && toolInfo.name) ||
+            stepType ||
+            'tool';
+          const toolInput = toolInfo?.parameters ?? su.input ?? su.args ?? {};
+          const stateStr = typeof su.state === 'string' ? su.state.toUpperCase() : '';
+
+          if (stateStr === 'ACTIVE' || !seenToolUseIds.has(toolId)) {
+            emitToolUse(toolId, toolName, toolInput);
+          }
+
+          if (stateStr === 'DONE' || stateStr === 'ERROR' || stateStr === 'FAILED') {
+            emitToolUse(toolId, toolName, toolInput);
+            const isError =
+              stateStr === 'ERROR' ||
+              stateStr === 'FAILED' ||
+              Boolean(toolInfo?.error) ||
+              Boolean(su.is_error ?? su.isError);
+            const rawOut =
+              toolInfo?.output ??
+              toolInfo?.error ??
+              su.output ??
+              (isError ? 'Tool failed' : 'Done');
+            const outputStr =
+              typeof rawOut === 'string' ? rawOut : JSON.stringify(rawOut, null, 2);
+            emitToolResult(toolId, outputStr, isError);
+          }
+        }
+        return;
+      }
+
+      if (nativeEvent === 'result' && parsed.result && typeof parsed.result === 'object') {
+        const resObj = parsed.result as Record<string, unknown>;
+        captureSession(resObj.conversation_id ?? resObj.session_id);
+        captureUsage(resObj.usage);
+
+        const statusStr = typeof resObj.status === 'string' ? resObj.status.toUpperCase() : '';
+        if (statusStr === 'ERROR' || (typeof resObj.error === 'string' && resObj.error)) {
+          const errMsg =
+            (typeof resObj.error === 'string' && resObj.error) ||
+            (typeof resObj.message === 'string' && resObj.message) ||
+            (typeof resObj.response === 'string' && resObj.response) ||
+            'Antigravity CLI returned an error.';
+          lastErrorText = errMsg;
+          if (isQuotaExhaustedError(errMsg)) {
+            quotaExhausted = true;
+          } else {
+            onEvent({ type: 'error', message: errMsg });
+          }
+          return;
+        }
+
+        if (!fullText && typeof resObj.response === 'string' && resObj.response.length > 0) {
+          appendText(resObj.response);
+        }
+        return;
       }
 
       const eventType = typeof parsed.type === 'string' ? parsed.type : '';

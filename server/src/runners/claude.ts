@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { writeMergedMcpConfigFile } from '../mcp/config.js';
-import type { ChatStreamEvent, ContentBlock } from '../types.js';
+import type { ChatStreamEvent, ContentBlock, PermissionMode } from '../types.js';
 import {
   clearRunController,
   isQuotaExhaustedError,
@@ -13,6 +13,8 @@ export interface ClaudeRunOptions {
   prompt: string;
   cwd: string;
   cliPath?: string;
+  model?: string;
+  permissionMode?: PermissionMode;
   cliSessionId?: string | null;
   apiKey?: string;
   onEvent: (event: ChatStreamEvent) => void;
@@ -51,12 +53,23 @@ function stringifyToolResult(content: unknown): string {
 }
 
 export function runClaude(options: ClaudeRunOptions): Promise<ClaudeRunResult> {
-  const { threadId, prompt, cwd, cliSessionId, apiKey, onEvent } = options;
+  const { threadId, prompt, cwd, model, permissionMode, cliSessionId, apiKey, onEvent } = options;
   const cliPath = options.cliPath?.trim() || 'claude';
   const controller = registerRunController(threadId);
 
   return new Promise<ClaudeRunResult>((resolve) => {
     const args: string[] = ['-p', prompt, '--output-format', 'stream-json', '--verbose'];
+    if (model?.trim()) {
+      args.push('--model', model.trim());
+    }
+    const effectivePerm: PermissionMode = permissionMode ?? 'auto_decide';
+    if (effectivePerm === 'request_review') {
+      args.push('--permission-mode', 'plan');
+    } else if (effectivePerm === 'turbo') {
+      args.push('--dangerously-skip-permissions');
+    } else {
+      args.push('--permission-mode', 'auto');
+    }
     if (cliSessionId) {
       args.push('--resume', cliSessionId);
     }
