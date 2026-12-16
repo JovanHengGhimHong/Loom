@@ -13,6 +13,7 @@ export interface Thread {
   projectId: string;
   parentThreadId: string | null;
   forkFromMessageId: string | null;
+  worktreePath?: string | null;
   title: string;
   provider: ProviderName;
   cliSessionId: string | null;

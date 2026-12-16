@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   FileCode2,
+  FolderGit2,
   GitBranch,
   KeyRound,
   Send,
@@ -252,7 +253,7 @@ export function ChatPane({
   const [prompt, setPrompt] = useState('');
   const [interimVoice, setInterimVoice] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [forkingId, setForkingId] = useState<string | null>(null);
+  const [forkingMode, setForkingMode] = useState<{ messageId: string; useWorktree: boolean } | null>(null);
 
   const [selectedProvider, setSelectedProvider] = useState<ProviderName>(
     thread?.provider ?? 'claude',
@@ -443,17 +444,17 @@ export function ChatPane({
     }
   };
 
-  const handleFork = async (messageId: string) => {
+  const handleFork = async (messageId: string, useWorktree = false) => {
     if (!thread) return;
-    setForkingId(messageId);
+    setForkingMode({ messageId, useWorktree });
     setError(null);
     try {
-      const forked = await api.forkThread(thread.id, { fromMessageId: messageId });
+      const forked = await api.forkThread(thread.id, { fromMessageId: messageId, useWorktree });
       onForkCreated(forked);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fork thread');
     } finally {
-      setForkingId(null);
+      setForkingMode(null);
     }
   };
 
@@ -471,6 +472,16 @@ export function ChatPane({
           <span className="chat-fork-pill">
             <GitBranch size={11} />
             <span>Forked</span>
+          </span>
+        )}
+        {thread?.worktreePath && (
+          <span
+            className="chat-fork-pill"
+            title={thread.worktreePath}
+            style={{ marginLeft: 4 }}
+          >
+            <FolderGit2 size={11} />
+            <span>Worktree</span>
           </span>
         )}
       </div>
@@ -562,15 +573,32 @@ export function ChatPane({
                 <div className="msg-header">
                   <span className="msg-role">{msg.role}</span>
                   {msg.role === 'assistant' && (
-                    <div className="msg-actions">
+                    <div className="msg-actions" style={{ display: 'flex', gap: 6 }}>
                       <button
                         className="fork-btn"
-                        disabled={forkingId === msg.id}
-                        onClick={() => void handleFork(msg.id)}
-                        title="Fork a new sub-chat from this message"
+                        disabled={forkingMode?.messageId === msg.id}
+                        onClick={() => void handleFork(msg.id, false)}
+                        title="Fork a new sub-chat in the same directory"
                       >
                         <GitBranch size={11} />
-                        <span>{forkingId === msg.id ? 'Forking...' : 'Fork from here'}</span>
+                        <span>
+                          {forkingMode?.messageId === msg.id && !forkingMode.useWorktree
+                            ? 'Forking...'
+                            : 'Fork'}
+                        </span>
+                      </button>
+                      <button
+                        className="fork-btn"
+                        disabled={forkingMode?.messageId === msg.id}
+                        onClick={() => void handleFork(msg.id, true)}
+                        title="Fork a new sub-chat in an isolated git worktree"
+                      >
+                        <FolderGit2 size={11} />
+                        <span>
+                          {forkingMode?.messageId === msg.id && forkingMode.useWorktree
+                            ? 'Creating worktree...'
+                            : 'Fork in Worktree'}
+                        </span>
                       </button>
                     </div>
                   )}

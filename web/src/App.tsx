@@ -180,7 +180,7 @@ export default function App() {
 
       <section className="pane-right" style={{ width: rightWidth }}>
         <RightPanel
-          projectPath={activeProject?.path ?? null}
+          projectPath={activeThread?.worktreePath || activeProject?.path || null}
           openFileRequest={openFileRequest}
         />
       </section>

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  FolderGit2,
   FolderPlus,
   GitBranch,
   MessageSquare,
@@ -104,6 +105,27 @@ export function LeftSidebar({
             <MessageSquare size={13} style={{ flexShrink: 0 }} />
           )}
           <span className="thread-title">{node.thread.title || 'Untitled Chat'}</span>
+          {node.thread.worktreePath && (
+            <span
+              title={`Isolated git worktree: ${node.thread.worktreePath}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 3,
+                padding: '1px 5px',
+                borderRadius: 4,
+                fontSize: 10,
+                fontWeight: 600,
+                background: 'rgba(106, 169, 255, 0.14)',
+                color: 'var(--accent)',
+                border: '1px solid rgba(106, 169, 255, 0.35)',
+                flexShrink: 0,
+              }}
+            >
+              <FolderGit2 size={10} />
+              <span>wt</span>
+            </span>
+          )}
         </div>
         {node.children.length > 0 && (
           <div className="thread-children">

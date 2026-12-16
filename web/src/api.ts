@@ -79,11 +79,17 @@ export const api = {
 
   forkThread(
     threadId: string,
-    payload: { fromMessageId: string; title?: string },
+    payload: { fromMessageId: string; title?: string; useWorktree?: boolean },
   ): Promise<Thread> {
     return request(`/api/threads/${encodeURIComponent(threadId)}/fork`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  deleteThreadWorktree(threadId: string): Promise<{ ok: boolean; thread: Thread | null }> {
+    return request(`/api/threads/${encodeURIComponent(threadId)}/worktree`, {
+      method: 'DELETE',
     });
   },
 

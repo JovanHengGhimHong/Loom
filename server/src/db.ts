@@ -24,6 +24,7 @@ db.exec(`
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     parent_thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,
     fork_from_message_id TEXT,
+    worktree_path TEXT,
     title TEXT NOT NULL,
     provider TEXT NOT NULL DEFAULT 'claude',
     cli_session_id TEXT,
@@ -70,6 +71,11 @@ db.exec(`
   if (!colNames.has('cost_usd')) {
     db.exec('ALTER TABLE usage_logs ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0');
   }
+  const threadCols = db.prepare('PRAGMA table_info(threads)').all() as unknown as Array<{ name: string }>;
+  const threadColNames = new Set(threadCols.map((c) => c.name));
+  if (!threadColNames.has('worktree_path')) {
+    db.exec('ALTER TABLE threads ADD COLUMN worktree_path TEXT');
+  }
 }
 
 interface ProjectRow {
@@ -84,6 +90,7 @@ interface ThreadRow {
   project_id: string;
   parent_thread_id: string | null;
   fork_from_message_id: string | null;
+  worktree_path: string | null;
   title: string;
   provider: string;
   cli_session_id: string | null;
@@ -115,6 +122,7 @@ function rowToThread(row: ThreadRow): Thread {
     projectId: row.project_id,
     parentThreadId: row.parent_thread_id,
     forkFromMessageId: row.fork_from_message_id,
+    worktreePath: row.worktree_path ?? null,
     title: row.title,
     provider: (row.provider === 'agy' ? 'agy' : 'claude') as ProviderId,
     cliSessionId: row.cli_session_id,
@@ -169,7 +177,7 @@ export function deleteProject(id: string): boolean {
 export function listThreadsByProject(projectId: string): Thread[] {
   const rows = db
     .prepare(
-      `SELECT id, project_id, parent_thread_id, fork_from_message_id, title, provider, cli_session_id, created_at, updated_at
+      `SELECT id, project_id, parent_thread_id, fork_from_message_id, worktree_path, title, provider, cli_session_id, created_at, updated_at
        FROM threads WHERE project_id = ? ORDER BY created_at ASC`
     )
     .all(projectId) as unknown as ThreadRow[];
@@ -179,7 +187,7 @@ export function listThreadsByProject(projectId: string): Thread[] {
 export function getThreadById(id: string): Thread | null {
   const row = db
     .prepare(
-      `SELECT id, project_id, parent_thread_id, fork_from_message_id, title, provider, cli_session_id, created_at, updated_at
+      `SELECT id, project_id, parent_thread_id, fork_from_message_id, worktree_path, title, provider, cli_session_id, created_at, updated_at
        FROM threads WHERE id = ?`
     )
     .get(id) as unknown as ThreadRow | undefined;
@@ -192,6 +200,7 @@ export function createThread(params: {
   provider?: ProviderId;
   parentThreadId?: string | null;
   forkFromMessageId?: string | null;
+  worktreePath?: string | null;
   cliSessionId?: string | null;
 }): Thread {
   const id = crypto.randomUUID();
@@ -200,18 +209,20 @@ export function createThread(params: {
   const provider: ProviderId = params.provider === 'agy' ? 'agy' : 'claude';
   const parentThreadId = params.parentThreadId ?? null;
   const forkFromMessageId = params.forkFromMessageId ?? null;
+  const worktreePath = params.worktreePath ?? null;
   const cliSessionId = params.cliSessionId ?? null;
 
   db.prepare(
-    `INSERT INTO threads (id, project_id, parent_thread_id, fork_from_message_id, title, provider, cli_session_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, params.projectId, parentThreadId, forkFromMessageId, title, provider, cliSessionId, now, now);
+    `INSERT INTO threads (id, project_id, parent_thread_id, fork_from_message_id, worktree_path, title, provider, cli_session_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, params.projectId, parentThreadId, forkFromMessageId, worktreePath, title, provider, cliSessionId, now, now);
 
   return {
     id,
     projectId: params.projectId,
     parentThreadId,
     forkFromMessageId,
+    worktreePath,
     title,
     provider,
     cliSessionId,
@@ -233,6 +244,11 @@ export function updateThreadProvider(threadId: string, provider: ProviderId): vo
 export function updateThreadTitle(threadId: string, title: string): void {
   const now = new Date().toISOString();
   db.prepare('UPDATE threads SET title = ?, updated_at = ? WHERE id = ?').run(title, now, threadId);
+}
+
+export function updateThreadWorktree(threadId: string, worktreePath: string | null): void {
+  const now = new Date().toISOString();
+  db.prepare('UPDATE threads SET worktree_path = ?, updated_at = ? WHERE id = ?').run(worktreePath, now, threadId);
 }
 
 export function touchThread(threadId: string): void {
@@ -281,7 +297,12 @@ export function createMessage(params: {
   };
 }
 
-export function forkThread(parentThreadId: string, fromMessageId: string, title?: string): Thread | null {
+export function forkThread(
+  parentThreadId: string,
+  fromMessageId: string,
+  title?: string,
+  worktreePath?: string | null
+): Thread | null {
   const parent = getThreadById(parentThreadId);
   if (!parent) {
     return null;
@@ -298,6 +319,7 @@ export function forkThread(parentThreadId: string, fromMessageId: string, title?
     projectId: parent.projectId,
     parentThreadId: parent.id,
     forkFromMessageId: fromMessageId,
+    worktreePath: worktreePath ?? null,
     title: forkTitle,
     provider: parent.provider,
     cliSessionId: null,
