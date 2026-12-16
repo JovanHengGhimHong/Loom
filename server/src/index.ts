@@ -51,5 +51,5 @@ server.on('upgrade', (req, socket, head) => {
 
 server.listen(PORT, () => {
   console.log(`[server] Agentic Harness backend listening on http://localhost:${PORT}`);
-  console.log(`[server] SQLite state DB: ${DB_PATH}`);
+  console.log(`[server] State store: ${DB_PATH}`);
 });
