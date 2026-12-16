@@ -7,6 +7,7 @@ import { configRouter } from './routes/config.js';
 import { fsRouter } from './routes/fs.js';
 import { mcpRouter } from './routes/mcp.js';
 import { projectsRouter } from './routes/projects.js';
+import { skillsRouter } from './routes/skills.js';
 import { threadsRouter } from './routes/threads.js';
 import { usageRouter } from './routes/usage.js';
 import { workersRouter } from './routes/workers.js';
@@ -29,6 +30,7 @@ app.use('/api', usageRouter);
 app.use('/api', configRouter);
 app.use('/api', workersRouter);
 app.use('/api', mcpRouter);
+app.use('/api', skillsRouter);
 
 const server = http.createServer(app);
 

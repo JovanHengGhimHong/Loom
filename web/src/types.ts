@@ -209,3 +209,11 @@ export interface ModelCatalog {
 }
 
 export type PermissionMode = 'request_review' | 'auto_decide' | 'turbo';
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  scope: 'project' | 'global';
+  path: string;
+  source: string;
+}
