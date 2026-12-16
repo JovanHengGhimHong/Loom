@@ -9,6 +9,7 @@ import {
   PanelLeftOpen,
   Plus,
   Terminal as TerminalIcon,
+  TerminalSquare,
   X,
 } from 'lucide-react';
 import { FileTree } from './FileTree';
@@ -389,24 +390,22 @@ export const RightPanel: React.FC<RightPanelProps> = ({ projectPath, openFileReq
         <button
           type="button"
           onClick={openTerminalTab}
-          title="Open new terminal tab"
+          title="New Terminal"
+          aria-label="New Terminal"
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: 4,
-            padding: '4px 8px',
+            justifyContent: 'center',
+            padding: '5px 7px',
             borderRadius: 5,
             border: '1px solid var(--border, #30363d)',
             background: 'var(--bg-panel, #0d1117)',
             color: 'var(--text, #e6edf3)',
-            fontSize: 11,
-            fontWeight: 600,
             cursor: 'pointer',
             flexShrink: 0,
           }}
         >
-          <Plus size={12} />
-          Terminal
+          <TerminalSquare size={15} />
         </button>
       </div>
 

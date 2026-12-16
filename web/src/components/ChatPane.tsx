@@ -382,6 +382,7 @@ export function ChatPane({
   const [forkingMode, setForkingMode] = useState<{ messageId: string; useWorktree: boolean } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [rewindingId, setRewindingId] = useState<string | null>(null);
+  const [pendingRewindMsg, setPendingRewindMsg] = useState<Message | null>(null);
   const [msgContextMenu, setMsgContextMenu] = useState<{
     message: Message;
     x: number;
@@ -403,6 +404,17 @@ export function ChatPane({
       onStreamingChange?.(thread.id, Boolean(streaming));
     }
   }, [onStreamingChange, streaming, thread?.id]);
+
+  useEffect(() => {
+    if (!pendingRewindMsg) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingRewindMsg(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingRewindMsg]);
 
   useEffect(() => {
     if (!msgContextMenu) return;
@@ -1021,7 +1033,7 @@ export function ChatPane({
                       type="button"
                       className="fork-btn"
                       disabled={Boolean(streaming) || rewindingId === msg.id}
-                      onClick={() => void handleRewindMessage(msg)}
+                      onClick={() => setPendingRewindMsg(msg)}
                       title="Rewind conversation to this message and edit"
                     >
                       <RotateCcw size={11} />
@@ -1102,7 +1114,7 @@ export function ChatPane({
             onClick={() => {
               const m = msgContextMenu.message;
               setMsgContextMenu(null);
-              void handleRewindMessage(m);
+              setPendingRewindMsg(m);
             }}
           >
             <RotateCcw size={13} />
@@ -1120,6 +1132,62 @@ export function ChatPane({
             <Copy size={13} />
             <span>Copy</span>
           </button>
+        </div>
+      )}
+
+      {pendingRewindMsg && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setPendingRewindMsg(null)}
+        >
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rewind-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="rewind-modal-title" className="modal-title">
+              Rewind conversation?
+            </h3>
+            <p
+              style={{
+                margin: 0,
+                fontSize: 12.5,
+                lineHeight: 1.5,
+                color: 'var(--text-muted)',
+              }}
+            >
+              This will remove this message and all replies after it, and place your prompt back into the composer.
+            </p>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setPendingRewindMsg(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={Boolean(streaming) || rewindingId === pendingRewindMsg.id}
+                onClick={() => {
+                  const target = pendingRewindMsg;
+                  setPendingRewindMsg(null);
+                  void handleRewindMessage(target);
+                }}
+                style={{
+                  background: 'var(--danger, #e5484d)',
+                  borderColor: 'var(--danger, #e5484d)',
+                  color: '#ffffff',
+                  fontWeight: 600,
+                }}
+              >
+                Rewind
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </>
