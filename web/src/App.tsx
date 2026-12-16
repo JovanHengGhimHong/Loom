@@ -172,7 +172,7 @@ export default function App() {
           />
         </div>
         <WorkersBar
-          projectPath={activeProject?.path ?? null}
+          projectPath={activeThread?.worktreePath || activeProject?.path || null}
           threadId={activeThread?.id ?? null}
         />
       </main>

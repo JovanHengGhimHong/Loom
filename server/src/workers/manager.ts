@@ -10,7 +10,7 @@ import { loadConfig } from '../config.js';
 import { runAgy } from '../runners/agy.js';
 import { runClaude } from '../runners/claude.js';
 import { cancelThreadRun } from '../runners/shared.js';
-import type { ProviderId, WorkerRecord, WorkerStatus } from '../types.js';
+import type { ChatStreamEvent, ProviderId, WorkerRecord, WorkerStatus } from '../types.js';
 import { broadcastToThread } from '../wsHub.js';
 
 const MAX_LOG_CHUNKS = 500;
@@ -264,13 +264,7 @@ export class WorkerManager {
       cancelThreadRun(runnerKey);
     });
 
-    const onEvent = (event: {
-      type: string;
-      text?: string;
-      name?: string;
-      content?: string;
-      message?: string;
-    }) => {
+    const onEvent = (event: ChatStreamEvent) => {
       if (event.type === 'text_delta' && event.text) {
         this.appendLog(worker, event.text);
       } else if (event.type === 'thinking_delta' && event.text) {

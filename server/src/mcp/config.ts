@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ensureHarnessHomeDir, HARNESS_HOME_DIR } from '../config.js';
 
 export interface McpServerConfig {
@@ -149,9 +150,24 @@ export function saveMcpConfig(
   return loadMergedMcpConfig(projectPath);
 }
 
-export function writeMergedMcpConfigFile(projectPath?: string): string | null {
+export function writeMergedMcpConfigFile(
+  projectPath?: string,
+  includeOrchestrator = true,
+): string | null {
   const { merged } = loadMergedMcpConfig(projectPath);
   const claudeServers: Record<string, unknown> = {};
+
+  if (includeOrchestrator && merged.mcpServers['harness-orchestrator']?.enabled !== false) {
+    const thisDir = path.dirname(fileURLToPath(import.meta.url));
+    const orchestratorScript = path.join(thisDir, 'orchestratorServer.ts');
+    const tsxCli = path.resolve(thisDir, '../../node_modules/tsx/dist/cli.mjs');
+    if (fs.existsSync(orchestratorScript) && fs.existsSync(tsxCli)) {
+      claudeServers['harness-orchestrator'] = {
+        command: process.execPath,
+        args: [tsxCli, orchestratorScript],
+      };
+    }
+  }
 
   for (const [name, srv] of Object.entries(merged.mcpServers)) {
     if (srv.enabled === false) continue;
