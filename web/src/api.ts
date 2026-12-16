@@ -2,6 +2,9 @@ import type {
   ApiUsageSummary,
   ExecutionMode,
   MaskedHarnessConfig,
+  McpServerConfig,
+  McpTestResult,
+  MergedMcpResponse,
   Message,
   Project,
   ProviderName,
@@ -130,6 +133,32 @@ export const api = {
   updateConfig(payload: UpdateHarnessConfigPayload): Promise<MaskedHarnessConfig> {
     return request('/api/config', {
       method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getMcpConfig(projectPath?: string): Promise<MergedMcpResponse> {
+    const query = projectPath ? `?projectPath=${encodeURIComponent(projectPath)}` : '';
+    return request(`/api/mcp${query}`);
+  },
+
+  saveMcpConfig(payload: {
+    scope: 'global' | 'project';
+    projectPath?: string;
+    mcpServers: Record<string, McpServerConfig>;
+  }): Promise<MergedMcpResponse> {
+    return request('/api/mcp', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  testMcpServer(payload: {
+    name: string;
+    server: McpServerConfig;
+  }): Promise<McpTestResult> {
+    return request('/api/mcp/test', {
+      method: 'POST',
       body: JSON.stringify(payload),
     });
   },

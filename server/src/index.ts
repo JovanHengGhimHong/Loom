@@ -5,6 +5,7 @@ import { ensureHarnessHomeDir } from './config.js';
 import { DB_PATH } from './db.js';
 import { configRouter } from './routes/config.js';
 import { fsRouter } from './routes/fs.js';
+import { mcpRouter } from './routes/mcp.js';
 import { projectsRouter } from './routes/projects.js';
 import { threadsRouter } from './routes/threads.js';
 import { usageRouter } from './routes/usage.js';
@@ -24,6 +25,7 @@ app.use('/api', threadsRouter);
 app.use('/api', fsRouter);
 app.use('/api', usageRouter);
 app.use('/api', configRouter);
+app.use('/api', mcpRouter);
 
 const server = http.createServer(app);
 

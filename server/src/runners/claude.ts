@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { writeMergedMcpConfigFile } from '../mcp/config.js';
 import type { ChatStreamEvent, ContentBlock } from '../types.js';
 import {
   clearRunController,
@@ -58,6 +59,10 @@ export function runClaude(options: ClaudeRunOptions): Promise<ClaudeRunResult> {
     const args: string[] = ['-p', prompt, '--output-format', 'stream-json', '--verbose'];
     if (cliSessionId) {
       args.push('--resume', cliSessionId);
+    }
+    const mcpConfigPath = writeMergedMcpConfigFile(cwd);
+    if (mcpConfigPath) {
+      args.push('--mcp-config', mcpConfigPath);
     }
 
     const { command, useShell } = resolveExecutable(cliPath);
