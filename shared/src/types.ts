@@ -123,3 +123,11 @@ export interface ModelCatalog {
   agy: ModelOption[];
   claude: ModelOption[];
 }
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  scope: 'project' | 'global';
+  path: string;
+  source: string;
+}

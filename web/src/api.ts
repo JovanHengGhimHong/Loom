@@ -11,6 +11,7 @@ import type {
   PermissionMode,
   Project,
   ProviderName,
+  SkillInfo,
   Thread,
   UpdateHarnessConfigPayload,
   UsageProbeResult,
@@ -188,6 +189,11 @@ export const api = {
 
   getModels(): Promise<ModelCatalog> {
     return request('/api/models');
+  },
+
+  listSkills(projectPath?: string | null): Promise<SkillInfo[]> {
+    const query = projectPath ? `?projectPath=${encodeURIComponent(projectPath)}` : '';
+    return request(`/api/skills${query}`);
   },
 
   listWorkers(): Promise<WorkerRecord[]> {

@@ -38,10 +38,17 @@ import type {
   PermissionMode,
   Project,
   ProviderName,
+  SkillInfo,
   Thread,
 } from '../types';
+import { BtwModal } from './BtwModal';
 import { FALLBACK_MODELS, ModelSelector } from './ModelSelector';
 import { PermissionSelector } from './PermissionSelector';
+import {
+  getFilteredSlashItems,
+  SlashCommandMenu,
+  type SlashMenuItem,
+} from './SlashCommandMenu';
 import { VoiceButton } from './VoiceButton';
 
 interface ChatPaneProps {
@@ -64,6 +71,9 @@ interface ChatPaneProps {
   onEnsureThread: (provider: ProviderName, model?: string) => Promise<Thread | null>;
   onForkCreated: (forkedThread: Thread) => void;
   onOpenFile: (path: string) => void;
+  onOpenUsage?: () => void;
+  onOpenSettings?: (tab?: 'general' | 'appearance' | 'voice' | 'mcp') => void;
+  onNewChat?: () => void;
   onStreamingChange?: (threadId: string, isStreaming: boolean) => void;
   onThreadUpdated?: () => void;
 }
@@ -371,6 +381,9 @@ export function ChatPane({
   onEnsureThread,
   onForkCreated,
   onOpenFile,
+  onOpenUsage,
+  onOpenSettings,
+  onNewChat,
   onStreamingChange,
   onThreadUpdated,
 }: ChatPaneProps) {
@@ -389,6 +402,10 @@ export function ChatPane({
   } | null>(null);
 
   const [modelCatalog, setModelCatalog] = useState<ModelCatalog>(FALLBACK_MODELS);
+  const [skills, setSkills] = useState<SkillInfo[]>([]);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [btwQuestion, setBtwQuestion] = useState<string | null>(null);
   const [executionMode, setExecutionMode] = useState<ExecutionMode>('cli');
   const [quotaWarning, setQuotaWarning] = useState<QuotaWarningState | null>(null);
   const [folderMenuOpen, setFolderMenuOpen] = useState(false);
@@ -452,6 +469,13 @@ export function ChatPane({
         // keep built-in fallback catalog
       });
   }, []);
+
+  useEffect(() => {
+    api
+      .listSkills(project?.path ?? null)
+      .then((list) => setSkills(list))
+      .catch(() => setSkills([]));
+  }, [project?.path]);
 
   useEffect(() => {
     if (thread) {
@@ -621,7 +645,105 @@ export function ChatPane({
     ],
   );
 
+  const slashMatch = prompt.startsWith('/') && !prompt.includes(' ') && !prompt.includes('\n');
+  const slashQuery = slashMatch ? prompt.slice(1) : '';
+  const slashItems = slashMatch && !slashDismissed ? getFilteredSlashItems(slashQuery, skills) : [];
+
+  useEffect(() => {
+    setSlashIndex(0);
+    setSlashDismissed(false);
+  }, [prompt]);
+
+  const executeSlashCommand = async (raw: string): Promise<boolean> => {
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('/')) return false;
+
+    const spaceIdx = trimmed.indexOf(' ');
+    const cmdName = (spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx)).toLowerCase();
+    const arg = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1).trim();
+
+    if (cmdName === 'btw') {
+      if (!project) {
+        onOpenFolderPicker();
+        return true;
+      }
+      setPrompt('');
+      setBtwQuestion(arg);
+      return true;
+    }
+
+    if (cmdName === 'clear') {
+      setPrompt('');
+      onNewChat?.();
+      return true;
+    }
+
+    if (cmdName === 'usage') {
+      setPrompt('');
+      onOpenUsage?.();
+      return true;
+    }
+
+    if (cmdName === 'mcp') {
+      setPrompt('');
+      onOpenSettings?.('mcp');
+      return true;
+    }
+
+    if (cmdName === 'fork' || cmdName === 'worktree') {
+      if (!thread || messages.length === 0) {
+        setError('Send at least one message before forking this thread.');
+        return true;
+      }
+      const lastMsg = messages[messages.length - 1];
+      setPrompt('');
+      try {
+        const forked = await api.forkThread(thread.id, {
+          fromMessageId: lastMsg.id,
+          title: arg || undefined,
+          useWorktree: cmdName === 'worktree',
+        });
+        onForkCreated(forked);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to fork thread');
+      }
+      return true;
+    }
+
+    const matchedSkill = skills.find((s) => s.name.toLowerCase() === cmdName);
+    if (matchedSkill) {
+      const skillPrompt = arg
+        ? `Use the skill "${matchedSkill.name}" defined at ${matchedSkill.path} to handle this request:\n\n${arg}`
+        : `Use the skill "${matchedSkill.name}" defined at ${matchedSkill.path} to handle this request.`;
+      void sendWithMode(skillPrompt, executionMode, executionMode === 'api');
+      setPrompt('');
+      return true;
+    }
+
+    return false;
+  };
+
+  const handleSelectSlashItem = (item: SlashMenuItem) => {
+    if (item.kind === 'command') {
+      if (!item.command.takesArg) {
+        void executeSlashCommand(`/${item.command.name}`);
+      } else {
+        setPrompt(`/${item.command.name} `);
+      }
+    } else {
+      setPrompt(`/${item.skill.name} `);
+    }
+  };
+
   const handleSend = () => {
+    if (prompt.trim().startsWith('/')) {
+      void executeSlashCommand(prompt).then((handled) => {
+        if (!handled) {
+          void sendWithMode(prompt, executionMode, executionMode === 'api');
+        }
+      });
+      return;
+    }
     void sendWithMode(prompt, executionMode, executionMode === 'api');
   };
 
@@ -719,7 +841,15 @@ export function ChatPane({
   );
 
   const composerElement = (
-    <div className="chat-composer-inner">
+    <div className="chat-composer-inner" style={{ position: 'relative' }}>
+      {slashItems.length > 0 && (
+        <SlashCommandMenu
+          items={slashItems}
+          activeIndex={slashIndex}
+          onHoverIndex={setSlashIndex}
+          onSelect={handleSelectSlashItem}
+        />
+      )}
       {quotaWarning && (
         <div
           className={`quota-warning-banner ${quotaWarning.fallbackReason === 'manual' ? 'neutral' : ''}`}
@@ -794,6 +924,29 @@ export function ChatPane({
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
+            if (slashItems.length > 0) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setSlashIndex((i) => (i + 1) % slashItems.length);
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setSlashIndex((i) => (i - 1 + slashItems.length) % slashItems.length);
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setSlashDismissed(true);
+                return;
+              }
+              if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                e.preventDefault();
+                const picked = slashItems[slashIndex];
+                if (picked) handleSelectSlashItem(picked);
+                return;
+              }
+            }
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               handleSend();
@@ -1121,6 +1274,19 @@ export function ChatPane({
             <span>Copy</span>
           </button>
         </div>
+      )}
+
+      {btwQuestion !== null && project && (
+        <BtwModal
+          projectId={project.id}
+          activeThreadId={thread?.id ?? null}
+          lastMessageId={messages.length > 0 ? messages[messages.length - 1].id : null}
+          provider={selectedProvider}
+          model={selectedModel}
+          permissionMode={permissionMode}
+          initialQuestion={btwQuestion}
+          onClose={() => setBtwQuestion(null)}
+        />
       )}
     </>
   );

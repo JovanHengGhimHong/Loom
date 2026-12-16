@@ -24,6 +24,9 @@ export default function App() {
   );
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<
+    'general' | 'appearance' | 'voice' | 'mcp'
+  >('general');
   const [showUsageModal, setShowUsageModal] = useState(false);
 
   const [selectedProvider, setSelectedProvider] = useState<ProviderName>('agy');
@@ -350,7 +353,10 @@ export default function App() {
               onToggleArchiveThread={handleToggleArchiveThread}
               onForkThreadFromSidebar={handleForkThreadFromSidebar}
               onDeleteThread={handleDeleteThread}
-              onOpenSettings={() => setShowSettingsModal(true)}
+              onOpenSettings={() => {
+                setSettingsInitialTab('general');
+                setShowSettingsModal(true);
+              }}
             />
           </aside>
 
@@ -386,6 +392,18 @@ export default function App() {
             onEnsureThread={handleEnsureThread}
             onForkCreated={handleForkCreated}
             onOpenFile={handleOpenFile}
+            onOpenUsage={() => setShowUsageModal(true)}
+            onOpenSettings={(tab) => {
+              setSettingsInitialTab(tab ?? 'general');
+              setShowSettingsModal(true);
+            }}
+            onNewChat={() => {
+              if (activeProjectId) {
+                void handleCreateThread(activeProjectId, selectedProvider, selectedModel);
+              } else {
+                setShowFolderPicker(true);
+              }
+            }}
             onStreamingChange={handleStreamingChange}
             onThreadUpdated={() => {
               if (activeProjectId) {
@@ -431,6 +449,7 @@ export default function App() {
       {showSettingsModal && (
         <SettingsModal
           projectPath={activeThread?.worktreePath || activeProject?.path || null}
+          initialTab={settingsInitialTab}
           onClose={() => setShowSettingsModal(false)}
         />
       )}
