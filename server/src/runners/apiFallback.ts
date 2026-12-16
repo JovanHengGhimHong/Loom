@@ -35,6 +35,33 @@ const MODEL_PRICING: Record<string, { inputPerMillion: number; outputPerMillion:
   'gemini-2.0-flash': { inputPerMillion: 0.1, outputPerMillion: 0.4 },
 };
 
+function resolveApiModel(provider: ProviderId, requestedModel?: string): string {
+  const trimmed = requestedModel?.trim();
+  if (provider === 'claude') {
+    if (!trimmed) return 'claude-sonnet-4-20250514';
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('claude-opus-5-5')) return 'claude-opus-4-20250514';
+    if (lower.startsWith('claude-sonnet-5-5')) return 'claude-sonnet-4-20250514';
+    return trimmed;
+  }
+  if (!trimmed) {
+    return 'gemini-2.5-pro';
+  }
+  const lower = trimmed.toLowerCase();
+  // Map Antigravity CLI model IDs to public Gemini REST API model IDs when running in API fallback mode
+  if (lower.startsWith('gemini-4-carbon')) {
+    return 'gemini-2.5-flash';
+  }
+  if (
+    lower.startsWith('gemini-4-neon') ||
+    lower.startsWith('gemini-4-hydrogen') ||
+    lower.startsWith('gemini-pro-orchestrator')
+  ) {
+    return 'gemini-2.5-pro';
+  }
+  return trimmed;
+}
+
 export function computeCostUsd(model: string, inputTokens: number, outputTokens: number): number {
   const lower = model.toLowerCase();
   let pricing = MODEL_PRICING[lower];
@@ -97,8 +124,7 @@ async function consumeSseStream(
 
 export async function runApiFallback(options: ApiFallbackOptions): Promise<ApiFallbackResult> {
   const { threadId, provider, apiKey, history, prompt, onEvent } = options;
-  const model =
-    options.model?.trim() || (provider === 'claude' ? 'claude-sonnet-4-20250514' : 'gemini-2.5-pro');
+  const model = resolveApiModel(provider, options.model);
   const controller = registerRunController(threadId);
 
   const blocks: ContentBlock[] = [];

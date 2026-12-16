@@ -1,4 +1,6 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { Router } from 'express';
 import type { FsNode } from '../types.js';
@@ -187,4 +189,95 @@ fsRouter.get('/fs/raw', (req, res) => {
     }
   });
   stream.pipe(res);
+});
+
+fsRouter.get('/fs/browse', (req, res) => {
+  const homePath = os.homedir();
+  const requested = typeof req.query.path === 'string' ? req.query.path.trim() : '';
+  const showHidden = req.query.showHidden === 'true' || req.query.showHidden === '1';
+
+  const currentPath = path.resolve(requested || homePath);
+
+  if (!fs.existsSync(currentPath)) {
+    res.status(404).json({ error: `Directory not found: ${currentPath}` });
+    return;
+  }
+
+  try {
+    const stat = fs.statSync(currentPath);
+    if (!stat.isDirectory()) {
+      res.status(400).json({ error: `Not a directory: ${currentPath}` });
+      return;
+    }
+
+    const parentCandidate = path.dirname(currentPath);
+    const parentPath = parentCandidate !== currentPath ? parentCandidate : null;
+
+    const entries = fs.readdirSync(currentPath, { withFileTypes: true });
+    const dirs: Array<{ name: string; path: string }> = [];
+
+    for (const entry of entries) {
+      if (!showHidden && entry.name.startsWith('.')) {
+        continue;
+      }
+      if (entry.isDirectory()) {
+        dirs.push({
+          name: entry.name,
+          path: path.join(currentPath, entry.name),
+        });
+      }
+    }
+
+    dirs.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+
+    res.json({
+      currentPath,
+      parentPath,
+      homePath,
+      dirs,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to browse directory';
+    res.status(500).json({ error: message });
+  }
+});
+
+fsRouter.post('/fs/pick-folder', (_req, res) => {
+  if (process.platform !== 'win32') {
+    res.json({ path: null, cancelled: true });
+    return;
+  }
+
+  const psScript = [
+    'Add-Type -AssemblyName System.Windows.Forms',
+    '$owner = New-Object System.Windows.Forms.Form',
+    '$owner.TopMost = $true',
+    '$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual',
+    '$owner.Location = New-Object System.Drawing.Point(-32000, -32000)',
+    '$owner.ShowInTaskbar = $false',
+    '$dialog = New-Object System.Windows.Forms.FolderBrowserDialog',
+    '$dialog.Description = "Select a project folder"',
+    '$dialog.ShowNewFolderButton = $true',
+    '$result = $dialog.ShowDialog($owner)',
+    '$owner.Dispose()',
+    'if ($result -eq [System.Windows.Forms.DialogResult]::OK -and $dialog.SelectedPath) { Write-Output $dialog.SelectedPath }',
+  ].join('; ');
+
+  execFile(
+    'powershell.exe',
+    ['-NoProfile', '-STA', '-Command', psScript],
+    { encoding: 'utf8', timeout: 120_000 },
+    (err, stdout) => {
+      if (err) {
+        res.json({ path: null, cancelled: true });
+        return;
+      }
+      const selected = stdout.trim();
+      if (!selected) {
+        res.json({ path: null, cancelled: true });
+        return;
+      }
+      res.json({ path: path.resolve(selected) });
+    }
+  );
 });

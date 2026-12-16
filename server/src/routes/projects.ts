@@ -16,11 +16,11 @@ projectsRouter.get('/projects', (_req, res) => {
 
 projectsRouter.post('/projects', (req, res) => {
   const body = req.body as { name?: unknown; path?: unknown } | undefined;
-  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+  const rawName = typeof body?.name === 'string' ? body.name.trim() : '';
   const projectPath = typeof body?.path === 'string' ? body.path.trim() : '';
 
-  if (!name || !projectPath) {
-    res.status(400).json({ error: 'Both name and path are required.' });
+  if (!projectPath) {
+    res.status(400).json({ error: 'path is required.' });
     return;
   }
 
@@ -29,6 +29,8 @@ projectsRouter.post('/projects', (req, res) => {
     res.status(400).json({ error: `Directory does not exist: ${resolvedPath}` });
     return;
   }
+
+  const name = rawName || path.basename(resolvedPath) || resolvedPath;
 
   try {
     const project = createProject(name, resolvedPath);

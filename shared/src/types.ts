@@ -2,6 +2,8 @@ export type ProviderId = 'claude' | 'agy';
 
 export type ExecutionMode = 'cli' | 'api';
 
+export type PermissionMode = 'request_review' | 'auto_decide' | 'turbo';
+
 export interface Project {
   id: string;
   name: string;
@@ -18,6 +20,8 @@ export interface Thread {
   title: string;
   provider: ProviderId;
   cliSessionId: string | null;
+  pinned?: boolean;
+  archived?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -48,9 +52,16 @@ export type ChatStreamEvent =
   | { type: 'done'; message: Message }
   | { type: 'error'; message: string };
 
+export interface UsageLimitItem {
+  label: string;
+  remainingPercent: number;
+  resetsAt?: string;
+}
+
 export interface UsageProbeResult {
   provider: ProviderId;
   ok: boolean;
+  limits?: UsageLimitItem[];
   parsed?: unknown;
   rawOutput: string;
   error?: string;
@@ -97,4 +108,14 @@ export interface HarnessConfig {
     agy: ProviderConfig;
   };
   voice?: VoiceConfig;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+}
+
+export interface ModelCatalog {
+  agy: ModelOption[];
+  claude: ModelOption[];
 }
