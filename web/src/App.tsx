@@ -170,6 +170,11 @@ export default function App() {
     applyThreadModel(nextThread);
   };
 
+  const handleGoHome = () => {
+    void cleanupEmptyThread(activeThreadId, null);
+    setActiveThreadId(null);
+  };
+
   const handleSelectThread = (projectId: string, threadId: string) => {
     void cleanupEmptyThread(activeThreadId, threadId);
     setActiveProjectId(projectId);
@@ -344,6 +349,7 @@ export default function App() {
               threadsByProject={threadsByProject}
               activeProjectId={activeProjectId}
               activeThreadId={activeThreadId}
+              onGoHome={handleGoHome}
               onSelectThread={handleSelectThread}
               onOpenFolderPicker={() => setShowFolderPicker(true)}
               onDeleteProject={handleDeleteProject}
