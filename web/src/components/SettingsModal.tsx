@@ -268,6 +268,9 @@ export function SettingsModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
         style={{ width: 660, maxHeight: '88vh', display: 'flex', flexDirection: 'column' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -357,11 +360,6 @@ export function SettingsModal({
                     );
                   })}
                 </div>
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="btn" onClick={onClose}>
-                  Close
-                </button>
               </div>
             </div>
           ) : activeTab === 'mcp' ? (
@@ -707,9 +705,6 @@ export function SettingsModal({
               )}
 
               <div className="modal-footer">
-                <button type="button" className="btn" onClick={onClose}>
-                  Close
-                </button>
                 <button type="submit" className="btn primary" disabled={saving}>
                   {saving ? 'Saving...' : 'Save Settings'}
                 </button>

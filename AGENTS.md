@@ -16,11 +16,11 @@ Local web harness for headless coding CLIs (`agy`, `claude`) with a Node/TS back
 - When ready to integrate, merge feature branches into `preview` (`git merge --no-ff feat/<short-task-name>`) and remove temporary worktrees.
 
 ## Verification & Merge-to-Preview Gate
-- Before merging into `preview`, verify:
-  - `tsc -p shared/tsconfig.json --noEmit`
-  - `tsc -p server/tsconfig.json --noEmit`
-  - `tsc -p web/tsconfig.json --noEmit`
-  - `npm --prefix web run build`
+- Run the single local CI checkpoint command at feature checkpoints or before merging:
+  ```powershell
+  python C:/Users/JOVAN/.gemini/config/skills/project-init/scripts/harness_check.py
+  ```
+- Git `pre-commit` hook runs `harness_check.py` automatically on every commit (`tsc` across `shared/`, `server/`, `web/` + `vite build`).
 - On merge to `preview`, follow `.agents/skills/on-merge-preview/SKILL.md` (runs `.agents/skills/new-user-ux-testing/SKILL.md` once and writes reports under `.scratchpad/ux-reports/`).
 - Only promote `preview` -> `production` after passing the gate (**0 console errors**, **UX rating >= 8.5/10**).
 - No emojis in code logs.

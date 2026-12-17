@@ -20,30 +20,46 @@ export type SlashMenuItem =
   | { kind: 'command'; command: BuiltinSlashCommand }
   | { kind: 'skill'; skill: SkillInfo };
 
+function matchScore(name: string, description: string, q: string): number {
+  if (!q) return 0;
+  const n = name.toLowerCase();
+  if (n === q) return 0;
+  if (n.startsWith(q)) return 1;
+  if (n.includes(q)) return 2;
+  if (description.toLowerCase().includes(q)) return 3;
+  return -1;
+}
+
 export function getFilteredSlashItems(
   query: string,
   skills: SkillInfo[],
 ): SlashMenuItem[] {
   const q = query.trim().toLowerCase();
-  const items: SlashMenuItem[] = [];
+  const scored: { item: SlashMenuItem; score: number; group: number }[] = [];
 
   for (const cmd of BUILTIN_SLASH_COMMANDS) {
-    if (!q || cmd.name.includes(q) || cmd.description.toLowerCase().includes(q)) {
-      items.push({ kind: 'command', command: cmd });
+    const score = matchScore(cmd.name, cmd.description, q);
+    if (score >= 0) {
+      scored.push({ item: { kind: 'command', command: cmd }, score, group: 0 });
     }
   }
 
   for (const skill of skills) {
-    if (
-      !q ||
-      skill.name.toLowerCase().includes(q) ||
-      skill.description.toLowerCase().includes(q)
-    ) {
-      items.push({ kind: 'skill', skill });
+    const score = matchScore(skill.name, skill.description, q);
+    if (score >= 0) {
+      scored.push({
+        item: { kind: 'skill', skill },
+        score,
+        group: skill.scope === 'project' ? 1 : 2,
+      });
     }
   }
 
-  return items;
+  if (q) {
+    scored.sort((a, b) => a.score - b.score || a.group - b.group);
+  }
+
+  return scored.map((s) => s.item);
 }
 
 interface SlashCommandMenuProps {
@@ -76,8 +92,9 @@ export function SlashCommandMenu({
           const idx = globalIdx++;
           const isActive = idx === activeIndex;
           const label = item.kind === 'command' ? `/${item.command.name}` : `/${item.skill.name}`;
-          const desc =
+          const rawDesc =
             item.kind === 'command' ? item.command.description : item.skill.description;
+          const desc = rawDesc.length > 100 ? `${rawDesc.slice(0, 97).trimEnd()}...` : rawDesc;
           const skillScope = item.kind === 'skill' ? item.skill.scope : null;
           const badge =
             skillScope === 'project' ? 'Project' : skillScope === 'global' ? 'Global' : null;
@@ -87,6 +104,7 @@ export function SlashCommandMenu({
               key={`${item.kind}:${label}`}
               type="button"
               className={`slash-item ${isActive ? 'active' : ''}`}
+              title={rawDesc}
               onMouseEnter={() => onHoverIndex(idx)}
               onMouseDown={(e) => {
                 e.preventDefault();
