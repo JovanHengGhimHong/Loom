@@ -972,6 +972,7 @@ export function ChatPane({
                 setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))
               }
               onInterimTranscript={setInterimVoice}
+              onError={setError}
             />
 
             <div ref={folderMenuRef} className="folder-switcher">

@@ -5,6 +5,7 @@ import { api } from '../api';
 interface VoiceButtonProps {
   onFinalTranscript: (text: string) => void;
   onInterimTranscript?: (text: string) => void;
+  onError?: (message: string | null) => void;
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -36,7 +37,11 @@ function pickAudioMimeType(): string {
   return '';
 }
 
-export function VoiceButton({ onFinalTranscript, onInterimTranscript }: VoiceButtonProps) {
+export function VoiceButton({
+  onFinalTranscript,
+  onInterimTranscript,
+  onError,
+}: VoiceButtonProps) {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -67,14 +72,22 @@ export function VoiceButton({ onFinalTranscript, onInterimTranscript }: VoiceBut
     setRecording(false);
   }, []);
 
+  const reportError = useCallback(
+    (msg: string | null) => {
+      setVoiceError(msg);
+      onError?.(msg);
+    },
+    [onError],
+  );
+
   const startRecording = useCallback(async () => {
     if (transcribing) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setVoiceError('Microphone recording is not supported in this browser.');
+      reportError('Microphone recording is not supported in this browser.');
       return;
     }
 
-    setVoiceError(null);
+    reportError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
@@ -92,7 +105,7 @@ export function VoiceButton({ onFinalTranscript, onInterimTranscript }: VoiceBut
       };
 
       recorder.onerror = () => {
-        setVoiceError('Microphone recording error.');
+        reportError('Microphone recording error.');
         setRecording(false);
         releaseStream();
       };
@@ -122,13 +135,14 @@ export function VoiceButton({ onFinalTranscript, onInterimTranscript }: VoiceBut
           .then((res) => {
             const text = res.text?.trim() ?? '';
             if (text) {
+              reportError(null);
               onFinalTranscript(text);
             } else {
-              setVoiceError('No speech detected.');
+              reportError('No speech detected in recording.');
             }
           })
           .catch((err) => {
-            setVoiceError(err instanceof Error ? err.message : 'Transcription failed.');
+            reportError(err instanceof Error ? err.message : 'Transcription failed.');
           })
           .finally(() => {
             setTranscribing(false);
@@ -137,14 +151,14 @@ export function VoiceButton({ onFinalTranscript, onInterimTranscript }: VoiceBut
       };
 
       mediaRecorderRef.current = recorder;
-      recorder.start();
+      recorder.start(250);
       setRecording(true);
     } catch (err) {
       releaseStream();
-      setVoiceError(err instanceof Error ? err.message : 'Microphone access denied.');
+      reportError(err instanceof Error ? err.message : 'Microphone access denied.');
       setRecording(false);
     }
-  }, [onFinalTranscript, onInterimTranscript, releaseStream, transcribing]);
+  }, [onFinalTranscript, onInterimTranscript, releaseStream, reportError, transcribing]);
 
   const toggleRecording = useCallback(() => {
     if (transcribing) return;
