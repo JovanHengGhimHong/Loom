@@ -94,7 +94,8 @@ def main() -> int:
           audio_path,
           language=lang_code,
           beam_size=1,
-          vad_filter=False,
+          vad_filter=True,
+          vad_parameters={'min_silence_duration_ms': 400},
         )
         text = ' '.join(seg.text.strip() for seg in segments if seg.text and seg.text.strip()).strip()
       except Exception as infer_err:
@@ -110,7 +111,8 @@ def main() -> int:
             audio_path,
             language=lang_code,
             beam_size=1,
-            vad_filter=False,
+            vad_filter=True,
+            vad_parameters={'min_silence_duration_ms': 400},
           )
           text = ' '.join(
             seg.text.strip() for seg in segments if seg.text and seg.text.strip()
