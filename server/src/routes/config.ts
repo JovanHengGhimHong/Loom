@@ -7,6 +7,7 @@ import {
   type ConfigUpdatePatch,
 } from '../config.js';
 import type { ModelCatalog } from '../types.js';
+import { localSttManager } from '../voice/localStt.js';
 
 export const configRouter = Router();
 
@@ -58,14 +59,20 @@ configRouter.put('/config', (req, res) => {
   }
 });
 
+configRouter.get('/voice/status', (_req, res) => {
+  res.json(localSttManager.getStatus());
+});
+
 configRouter.post('/voice/transcribe', async (req, res) => {
   const body = req.body as
-    | { audioBase64?: unknown; mimeType?: unknown; language?: unknown }
+    | { audioBase64?: unknown; mimeType?: unknown; language?: unknown; model?: unknown }
     | undefined;
 
   const audioBase64 = typeof body?.audioBase64 === 'string' ? body.audioBase64.trim() : '';
-  const mimeType = typeof body?.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'audio/webm';
-  const language = typeof body?.language === 'string' && body.language.trim() ? body.language.trim() : 'en-US';
+  const mimeType =
+    typeof body?.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'audio/webm';
+  const language =
+    typeof body?.language === 'string' && body.language.trim() ? body.language.trim() : 'en-US';
 
   if (!audioBase64) {
     res.status(400).json({ error: 'audioBase64 is required.' });
@@ -73,6 +80,23 @@ configRouter.post('/voice/transcribe', async (req, res) => {
   }
 
   const config = loadConfig();
+  const whisperModel =
+    typeof body?.model === 'string' && body.model.trim()
+      ? body.model.trim()
+      : config.voice?.whisperModel ?? 'base.en';
+
+  if (config.voice?.engine !== 'gemini') {
+    try {
+      const result = await localSttManager.transcribe(audioBase64, mimeType, whisperModel, language);
+      res.json(result);
+      return;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Local Whisper transcription failed';
+      res.status(500).json({ error: message });
+      return;
+    }
+  }
+
   const geminiKey = resolveProviderApiKey('agy', config);
   if (!geminiKey) {
     res.status(400).json({

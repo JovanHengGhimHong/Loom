@@ -1,152 +1,210 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff } from 'lucide-react';
-
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
-}
-
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  length: number;
-  [index: number]: SpeechRecognitionAlternativeLike;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: {
-    length: number;
-    [index: number]: SpeechRecognitionResultLike;
-  };
-}
-
-interface SpeechRecognitionInstance {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-}
-
-type SpeechRecognitionCtor = new () => SpeechRecognitionInstance;
-
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  const w = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
+import { Loader2, Mic, MicOff } from 'lucide-react';
+import { api } from '../api';
 
 interface VoiceButtonProps {
   onFinalTranscript: (text: string) => void;
   onInterimTranscript?: (text: string) => void;
 }
 
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Failed to read recorded audio'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function pickAudioMimeType(): string {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/ogg;codecs=opus',
+    'audio/mp4',
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) {
+      return mime;
+    }
+  }
+  return '';
+}
+
 export function VoiceButton({ onFinalTranscript, onInterimTranscript }: VoiceButtonProps) {
   const [recording, setRecording] = useState(false);
-  const [unsupported, setUnsupported] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const toggleRef = useRef<() => void>(() => {});
+
+  const releaseStream = useCallback(() => {
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) {
+        track.stop();
+      }
+      streamRef.current = null;
+    }
+  }, []);
 
   const stopRecording = useCallback(() => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // ignore stop errors
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        // ignore stop errors
+      }
     }
-    recognitionRef.current = null;
     setRecording(false);
-    onInterimTranscript?.('');
-  }, [onInterimTranscript]);
+  }, []);
 
-  const toggleRecording = useCallback(() => {
-    if (recording) {
-      stopRecording();
-      return;
-    }
-
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setUnsupported(true);
-      setVoiceError('Web Speech API not supported in this browser.');
+  const startRecording = useCallback(async () => {
+    if (transcribing) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVoiceError('Microphone recording is not supported in this browser.');
       return;
     }
 
     setVoiceError(null);
-    const rec = new Ctor();
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.lang = 'en-US';
-
-    rec.onresult = (event) => {
-      let interim = '';
-      let finalText = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i];
-        const transcript = res[0]?.transcript ?? '';
-        if (res.isFinal) {
-          finalText += transcript;
-        } else {
-          interim += transcript;
-        }
-      }
-      if (finalText.trim()) {
-        onFinalTranscript(finalText.trim());
-      }
-      onInterimTranscript?.(interim.trim());
-    };
-
-    rec.onerror = (event) => {
-      setVoiceError(event.error ? `Voice error: ${event.error}` : 'Voice recognition error');
-      setRecording(false);
-      onInterimTranscript?.('');
-    };
-
-    rec.onend = () => {
-      setRecording(false);
-      onInterimTranscript?.('');
-    };
-
-    recognitionRef.current = rec;
     try {
-      rec.start();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+
+      const mimeType = pickAudioMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          chunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onerror = () => {
+        setVoiceError('Microphone recording error.');
+        setRecording(false);
+        releaseStream();
+      };
+
+      recorder.onstop = () => {
+        releaseStream();
+        mediaRecorderRef.current = null;
+        const recordedMime = recorder.mimeType || mimeType || 'audio/webm';
+        const blob = new Blob(chunksRef.current, { type: recordedMime });
+        chunksRef.current = [];
+
+        if (blob.size < 256) {
+          onInterimTranscript?.('');
+          return;
+        }
+
+        setTranscribing(true);
+        onInterimTranscript?.('Transcribing locally...');
+        void blobToBase64(blob)
+          .then((audioBase64) =>
+            api.transcribeVoice({
+              audioBase64,
+              mimeType: recordedMime,
+              language: 'en-US',
+            }),
+          )
+          .then((res) => {
+            const text = res.text?.trim() ?? '';
+            if (text) {
+              onFinalTranscript(text);
+            } else {
+              setVoiceError('No speech detected.');
+            }
+          })
+          .catch((err) => {
+            setVoiceError(err instanceof Error ? err.message : 'Transcription failed.');
+          })
+          .finally(() => {
+            setTranscribing(false);
+            onInterimTranscript?.('');
+          });
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
       setRecording(true);
     } catch (err) {
-      setVoiceError(err instanceof Error ? err.message : 'Unable to start voice input');
+      releaseStream();
+      setVoiceError(err instanceof Error ? err.message : 'Microphone access denied.');
       setRecording(false);
     }
-  }, [onFinalTranscript, onInterimTranscript, recording, stopRecording]);
+  }, [onFinalTranscript, onInterimTranscript, releaseStream, transcribing]);
 
+  const toggleRecording = useCallback(() => {
+    if (transcribing) return;
+    if (recording) {
+      stopRecording();
+    } else {
+      void startRecording();
+    }
+  }, [recording, startRecording, stopRecording, transcribing]);
+
+  useEffect(() => {
+    toggleRef.current = toggleRecording;
+  }, [toggleRecording]);
+
+  // Register Alt+V hotkey once; only stop recording on true component unmount
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && (e.key === 'v' || e.key === 'V')) {
         e.preventDefault();
-        toggleRecording();
+        toggleRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      stopRecording();
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore unmount stop error
+        }
+      }
+      releaseStream();
     };
-  }, [stopRecording, toggleRecording]);
+  }, [releaseStream]);
 
   return (
     <button
       type="button"
       className={`voice-btn ${recording ? 'recording' : ''}`}
+      disabled={transcribing}
       onClick={toggleRecording}
       title={
-        unsupported
-          ? 'Web Speech API unavailable in this browser'
-          : voiceError ?? (recording ? 'Stop voice dictation (Alt+V)' : 'Voice dictation (Alt+V)')
+        voiceError
+          ? `Voice: ${voiceError}`
+          : transcribing
+            ? 'Transcribing audio locally with Whisper...'
+            : recording
+              ? 'Click or press Alt+V to stop and transcribe'
+              : 'Local GPU Voice dictation (Alt+V)'
       }
     >
-      {recording ? <MicOff size={13} /> : <Mic size={13} />}
-      <span>{recording ? 'Listening...' : 'Voice'}</span>
+      {transcribing ? (
+        <Loader2 size={13} className="spin" />
+      ) : recording ? (
+        <MicOff size={13} />
+      ) : (
+        <Mic size={13} />
+      )}
+      <span>{transcribing ? 'Transcribing...' : recording ? 'Stop' : 'Voice'}</span>
     </button>
   );
 }
