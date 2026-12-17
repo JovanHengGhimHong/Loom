@@ -390,7 +390,6 @@ export function ChatPane({
   const [messages, setMessages] = useState<Message[]>([]);
   const [streaming, setStreaming] = useState<StreamingState | null>(null);
   const [prompt, setPrompt] = useState('');
-  const [interimVoice, setInterimVoice] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [forkingMode, setForkingMode] = useState<{ messageId: string; useWorktree: boolean } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -412,6 +411,7 @@ export function ChatPane({
   const [folderMenuOpen, setFolderMenuOpen] = useState(false);
 
   const lastSentPromptRef = useRef<string>('');
+  const voiceBasePromptRef = useRef<string>('');
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const folderMenuRef = useRef<HTMLDivElement | null>(null);
   const msgMenuRef = useRef<HTMLDivElement | null>(null);
@@ -919,12 +919,6 @@ export function ChatPane({
 
       {error && <div className="composer-error">{error}</div>}
 
-      {interimVoice && (
-        <div className="voice-interim-bar">
-          Dictating: <span>{interimVoice}</span>
-        </div>
-      )}
-
       <div className="composer-box">
         <textarea
           className="composer-textarea"
@@ -968,10 +962,17 @@ export function ChatPane({
         <div className="composer-footer">
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'wrap' }}>
             <VoiceButton
-              onFinalTranscript={(text) =>
-                setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))
-              }
-              onInterimTranscript={setInterimVoice}
+              onRecordingStart={() => {
+                voiceBasePromptRef.current = prompt.trim();
+              }}
+              onLiveTranscript={(text) => {
+                const base = voiceBasePromptRef.current;
+                setPrompt(base ? `${base} ${text}` : text);
+              }}
+              onFinalTranscript={(text) => {
+                const base = voiceBasePromptRef.current;
+                setPrompt(base ? `${base} ${text}` : text);
+              }}
               onError={setError}
             />
 

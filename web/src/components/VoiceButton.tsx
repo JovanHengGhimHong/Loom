@@ -3,8 +3,9 @@ import { Loader2, Mic, MicOff } from 'lucide-react';
 import { api } from '../api';
 
 interface VoiceButtonProps {
+  onRecordingStart?: () => void;
+  onLiveTranscript?: (text: string) => void;
   onFinalTranscript: (text: string) => void;
-  onInterimTranscript?: (text: string) => void;
   onError?: (message: string | null) => void;
 }
 
@@ -38,8 +39,9 @@ function pickAudioMimeType(): string {
 }
 
 export function VoiceButton({
+  onRecordingStart,
+  onLiveTranscript,
   onFinalTranscript,
-  onInterimTranscript,
   onError,
 }: VoiceButtonProps) {
   const [recording, setRecording] = useState(false);
@@ -138,12 +140,10 @@ export function VoiceButton({
         sessionIdRef.current += 1;
 
         if (blob.size < 256) {
-          onInterimTranscript?.('');
           return;
         }
 
         setTranscribing(true);
-        onInterimTranscript?.('Finalizing transcript...');
         void blobToBase64(blob)
           .then((audioBase64) =>
             api.transcribeVoice({
@@ -166,14 +166,13 @@ export function VoiceButton({
           })
           .finally(() => {
             setTranscribing(false);
-            onInterimTranscript?.('');
           });
       };
 
       mediaRecorderRef.current = recorder;
+      onRecordingStart?.();
       recorder.start(250);
       setRecording(true);
-      onInterimTranscript?.('Listening...');
 
       // Live chunked transcription every 1.8s using the valid cumulative WebM buffer
       liveTimerRef.current = window.setInterval(() => {
@@ -199,7 +198,7 @@ export function VoiceButton({
             if (sessionIdRef.current !== activeSession) return;
             const liveText = res.text?.trim() ?? '';
             if (liveText) {
-              onInterimTranscript?.(liveText);
+              onLiveTranscript?.(liveText);
             }
           })
           .catch(() => {
@@ -215,7 +214,7 @@ export function VoiceButton({
       reportError(err instanceof Error ? err.message : 'Microphone access denied.');
       setRecording(false);
     }
-  }, [clearLiveTimer, onFinalTranscript, onInterimTranscript, releaseStream, reportError, transcribing]);
+  }, [clearLiveTimer, onFinalTranscript, onLiveTranscript, onRecordingStart, releaseStream, reportError, transcribing]);
 
   const toggleRecording = useCallback(() => {
     if (transcribing) return;
