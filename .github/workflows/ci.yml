@@ -26,3 +26,7 @@ jobs:
         run: npx --prefix web tsc -p web/tsconfig.json --noEmit
       - name: Build web
         run: npm --prefix web run build
+      - name: Setup uv for Python linting
+        uses: astral-sh/setup-uv@v5
+      - name: Python lint (ruff)
+        run: uvx ruff check .
