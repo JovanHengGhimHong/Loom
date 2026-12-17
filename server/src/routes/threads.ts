@@ -48,7 +48,9 @@ threadsRouter.post('/projects/:id/threads', (req, res) => {
     return;
   }
 
-  const body = req.body as { title?: unknown; provider?: unknown; model?: unknown } | undefined;
+  const body = req.body as
+    | { title?: unknown; provider?: unknown; model?: unknown; permissionMode?: unknown }
+    | undefined;
   const config = loadConfig(project.path);
   const title = typeof body?.title === 'string' && body.title.trim() ? body.title.trim() : 'New Chat';
   const provider: ProviderId =
@@ -57,21 +59,33 @@ threadsRouter.post('/projects/:id/threads', (req, res) => {
     typeof body?.model === 'string' && body.model.trim()
       ? body.model.trim()
       : config.providers[provider]?.defaultModel ?? null;
+  const permissionMode: PermissionMode =
+    body?.permissionMode === 'request_review' ||
+    body?.permissionMode === 'auto_decide' ||
+    body?.permissionMode === 'turbo'
+      ? body.permissionMode
+      : 'request_review';
 
   const thread = createThread({
     projectId: project.id,
     title,
     provider,
     model,
+    permissionMode,
   });
   res.status(201).json(thread);
 });
 
 threadsRouter.patch('/threads/:id', (req, res) => {
   const body = req.body as
-    | { title?: unknown; pinned?: unknown; archived?: unknown }
+    | { title?: unknown; pinned?: unknown; archived?: unknown; permissionMode?: unknown }
     | undefined;
-  const patch: { title?: string; pinned?: boolean; archived?: boolean } = {};
+  const patch: {
+    title?: string;
+    pinned?: boolean;
+    archived?: boolean;
+    permissionMode?: PermissionMode;
+  } = {};
   if (typeof body?.title === 'string' && body.title.trim()) {
     patch.title = body.title.trim();
   }
@@ -80,6 +94,13 @@ threadsRouter.patch('/threads/:id', (req, res) => {
   }
   if (typeof body?.archived === 'boolean') {
     patch.archived = body.archived;
+  }
+  if (
+    body?.permissionMode === 'request_review' ||
+    body?.permissionMode === 'auto_decide' ||
+    body?.permissionMode === 'turbo'
+  ) {
+    patch.permissionMode = body.permissionMode;
   }
 
   const updated = updateThread(req.params.id, patch);
@@ -301,7 +322,7 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
     body?.permissionMode === 'auto_decide' ||
     body?.permissionMode === 'turbo'
       ? body.permissionMode
-      : 'auto_decide';
+      : thread.permissionMode ?? 'request_review';
   const confirmApiFallback = body?.confirmApiFallback === true;
 
   const config = loadConfig(project.path);
@@ -325,6 +346,9 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
 
   if (provider !== thread.provider || (effectiveModel && effectiveModel !== thread.model)) {
     updateThreadModel(thread.id, provider, effectiveModel ?? thread.model ?? null);
+  }
+  if (permissionMode !== thread.permissionMode) {
+    updateThread(thread.id, { permissionMode });
   }
 
   const existingMessages = listMessagesByThread(thread.id);

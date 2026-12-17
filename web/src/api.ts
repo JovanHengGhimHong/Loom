@@ -88,7 +88,12 @@ export const api = {
 
   createThread(
     projectId: string,
-    payload: { title?: string; provider?: ProviderName; model?: string } = {},
+    payload: {
+      title?: string;
+      provider?: ProviderName;
+      model?: string;
+      permissionMode?: PermissionMode;
+    } = {},
   ): Promise<Thread> {
     return request(`/api/projects/${encodeURIComponent(projectId)}/threads`, {
       method: 'POST',
@@ -108,7 +113,12 @@ export const api = {
 
   updateThread(
     threadId: string,
-    payload: { title?: string; pinned?: boolean; archived?: boolean },
+    payload: {
+      title?: string;
+      pinned?: boolean;
+      archived?: boolean;
+      permissionMode?: PermissionMode;
+    },
   ): Promise<Thread> {
     return request(`/api/threads/${encodeURIComponent(threadId)}`, {
       method: 'PATCH',

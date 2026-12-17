@@ -7,6 +7,7 @@ import type {
   ContentBlock,
   ExecutionMode,
   Message,
+  PermissionMode,
   Project,
   ProviderId,
   Thread,
@@ -159,6 +160,7 @@ export function createThread(params: {
   title?: string;
   provider?: ProviderId;
   model?: string | null;
+  permissionMode?: PermissionMode;
   parentThreadId?: string | null;
   forkFromMessageId?: string | null;
   worktreePath?: string | null;
@@ -174,6 +176,7 @@ export function createThread(params: {
     title: params.title?.trim() || 'New Chat',
     provider: params.provider === 'claude' ? 'claude' : 'agy',
     model: typeof params.model === 'string' && params.model.trim() ? params.model.trim() : null,
+    permissionMode: params.permissionMode ?? 'request_review',
     cliSessionId: params.cliSessionId ?? null,
     pinned: false,
     archived: false,
@@ -222,7 +225,7 @@ export function updateThreadTitle(threadId: string, title: string): void {
 
 export function updateThread(
   threadId: string,
-  patch: { title?: string; pinned?: boolean; archived?: boolean }
+  patch: { title?: string; pinned?: boolean; archived?: boolean; permissionMode?: PermissionMode }
 ): Thread | null {
   const thread = state.threads.find((t) => t.id === threadId);
   if (!thread) return null;
@@ -234,6 +237,13 @@ export function updateThread(
   }
   if (typeof patch.archived === 'boolean') {
     thread.archived = patch.archived;
+  }
+  if (
+    patch.permissionMode === 'request_review' ||
+    patch.permissionMode === 'auto_decide' ||
+    patch.permissionMode === 'turbo'
+  ) {
+    thread.permissionMode = patch.permissionMode;
   }
   thread.updatedAt = new Date().toISOString();
   persistState();
@@ -355,6 +365,7 @@ export function forkThread(
     title: forkTitle,
     provider: parent.provider,
     model: parent.model ?? null,
+    permissionMode: parent.permissionMode ?? 'request_review',
     cliSessionId: null,
   });
 
