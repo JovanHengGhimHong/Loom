@@ -169,11 +169,8 @@ function isPathInsideRoot(targetPath: string, rootDir: string): boolean {
   return targetCmp.startsWith(prefix);
 }
 
-skillsRouter.get('/skills', (req, res) => {
-  const projectPath =
-    typeof req.query.projectPath === 'string' ? req.query.projectPath.trim() : undefined;
+export function discoverSkills(projectPath?: string): SkillInfo[] {
   const roots = getAllowedSkillRoots(projectPath);
-
   const byName = new Map<string, SkillInfo>();
 
   // Scan global roots first, then project roots so project skills override global skills
@@ -203,7 +200,51 @@ skillsRouter.get('/skills', (req, res) => {
     return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
   });
 
-  res.json(allSkills);
+  return allSkills;
+}
+
+export function isAllowedSkillFile(targetPath: string, projectPath?: string): boolean {
+  if (!targetPath?.trim()) return false;
+  const resolvedTarget = path.resolve(targetPath.trim());
+  if (path.basename(resolvedTarget).toLowerCase() !== 'skill.md') {
+    return false;
+  }
+  const roots = getAllowedSkillRoots(projectPath);
+  return roots.some((r) => isPathInsideRoot(resolvedTarget, r.dir));
+}
+
+export function expandSkillPrompt(rawPrompt: string, projectPath?: string): string {
+  const trimmed = rawPrompt.trim();
+  if (!trimmed.startsWith('/')) {
+    return rawPrompt;
+  }
+
+  const match = trimmed.match(/^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/);
+  if (!match) {
+    return rawPrompt;
+  }
+
+  const skillName = match[1].toLowerCase();
+  const userRest = (match[2] ?? '').trim();
+  const skills = discoverSkills(projectPath);
+  const matched = skills.find((s) => s.name.toLowerCase() === skillName);
+  if (!matched) {
+    return rawPrompt;
+  }
+
+  try {
+    const skillContent = fs.readFileSync(matched.path, 'utf8').trim();
+    const tail = userRest || `Follow the "${matched.name}" skill instructions above.`;
+    return `<skill name="${matched.name}" path="${matched.path}">\n${skillContent}\n</skill>\n\n${tail}`;
+  } catch {
+    return rawPrompt;
+  }
+}
+
+skillsRouter.get('/skills', (req, res) => {
+  const projectPath =
+    typeof req.query.projectPath === 'string' ? req.query.projectPath.trim() : undefined;
+  res.json(discoverSkills(projectPath));
 });
 
 skillsRouter.get('/skills/content', (req, res) => {

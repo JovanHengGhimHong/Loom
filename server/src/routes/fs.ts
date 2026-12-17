@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Router } from 'express';
 import type { FsNode } from '../types.js';
+import { isAllowedSkillFile } from './skills.js';
 
 export const fsRouter = Router();
 
@@ -105,20 +106,29 @@ fsRouter.get('/fs/file', (req, res) => {
   const rel = typeof req.query.path === 'string' ? req.query.path : '';
 
   const resolved = resolveSafePath(root, rel);
-  if (!resolved) {
+  let targetPath: string;
+  let responsePath: string;
+
+  if (resolved) {
+    targetPath = resolved.targetPath;
+    responsePath = toPosixRelative(resolved.resolvedRoot, resolved.targetPath);
+  } else if (isAllowedSkillFile(rel, root || undefined)) {
+    targetPath = path.resolve(rel);
+    responsePath = rel;
+  } else {
     res.status(403).json({ error: 'Invalid or out-of-bounds path.' });
     return;
   }
 
-  if (!fs.existsSync(resolved.targetPath) || !fs.statSync(resolved.targetPath).isFile()) {
+  if (!fs.existsSync(targetPath) || !fs.statSync(targetPath).isFile()) {
     res.status(404).json({ error: 'File not found.' });
     return;
   }
 
   try {
-    const content = fs.readFileSync(resolved.targetPath, 'utf8');
+    const content = fs.readFileSync(targetPath, 'utf8');
     res.json({
-      path: toPosixRelative(resolved.resolvedRoot, resolved.targetPath),
+      path: responsePath,
       content,
     });
   } catch (err) {
@@ -139,20 +149,28 @@ fsRouter.put('/fs/file', (req, res) => {
   }
 
   const resolved = resolveSafePath(root, rel);
-  if (!resolved) {
+  let targetPath: string;
+  let responsePath: string;
+  if (resolved) {
+    targetPath = resolved.targetPath;
+    responsePath = toPosixRelative(resolved.resolvedRoot, resolved.targetPath);
+  } else if (isAllowedSkillFile(rel, root)) {
+    targetPath = path.resolve(rel);
+    responsePath = rel;
+  } else {
     res.status(403).json({ error: 'Invalid or out-of-bounds path.' });
     return;
   }
 
   try {
-    const parentDir = path.dirname(resolved.targetPath);
+    const parentDir = path.dirname(targetPath);
     if (!fs.existsSync(parentDir)) {
       fs.mkdirSync(parentDir, { recursive: true });
     }
-    fs.writeFileSync(resolved.targetPath, content, 'utf8');
+    fs.writeFileSync(targetPath, content, 'utf8');
     res.json({
       ok: true,
-      path: toPosixRelative(resolved.resolvedRoot, resolved.targetPath),
+      path: responsePath,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to write file';

@@ -28,6 +28,7 @@ import { runClaude } from '../runners/claude.js';
 import { cancelThreadRun } from '../runners/shared.js';
 import type { ContentBlock, ExecutionMode, PermissionMode, ProviderId } from '../types.js';
 import { broadcastToThread } from '../wsHub.js';
+import { expandSkillPrompt } from './skills.js';
 
 export const threadsRouter = Router();
 
@@ -343,6 +344,9 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
   // Return immediately so the client can listen on /ws/chat?threadId=<id>
   res.status(201).json({ userMessage });
 
+  const effectiveCwd = thread.worktreePath ?? project.path;
+  const expandedContent = expandSkillPrompt(content, effectiveCwd);
+
   if (mode === 'api') {
     void runApiFallback({
       threadId: thread.id,
@@ -350,7 +354,7 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
       apiKey,
       model: effectiveModel,
       history: existingMessages,
-      prompt: content,
+      prompt: expandedContent,
       onEvent: (event) => {
         broadcastToThread(thread.id, event);
       },
@@ -388,14 +392,13 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
   }
 
   // Subscription-first CLI mode
-  let promptToRun = content;
+  let promptToRun = expandedContent;
   const effectiveSessionId = provider === thread.provider ? thread.cliSessionId : null;
   if (!effectiveSessionId && existingMessages.length > 0) {
     const transcript = existingMessages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n');
-    promptToRun = `Here is our conversation so far:\n\n${transcript}\n\nUSER: ${content}`;
+    promptToRun = `Here is our conversation so far:\n\n${transcript}\n\nUSER: ${expandedContent}`;
   }
 
-  const effectiveCwd = thread.worktreePath ?? project.path;
   const cliPromise =
     provider === 'agy'
       ? runAgy({

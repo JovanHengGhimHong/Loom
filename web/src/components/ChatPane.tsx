@@ -724,10 +724,9 @@ export function ChatPane({
 
     const matchedSkill = skills.find((s) => s.name.toLowerCase() === cmdName);
     if (matchedSkill) {
-      const skillPrompt = arg
-        ? `Use the skill "${matchedSkill.name}" defined at ${matchedSkill.path} to handle this request:\n\n${arg}`
-        : `Use the skill "${matchedSkill.name}" defined at ${matchedSkill.path} to handle this request.`;
-      void sendWithMode(skillPrompt, executionMode, executionMode === 'api');
+      // Keep the user message compact as `/skill-name ...`; the backend expands SKILL.md inline before calling the provider.
+      const cleanPrompt = arg ? `/${matchedSkill.name} ${arg}` : `/${matchedSkill.name}`;
+      void sendWithMode(cleanPrompt, executionMode, executionMode === 'api');
       setPrompt('');
       return true;
     }
@@ -1135,7 +1134,37 @@ export function ChatPane({
                 onContextMenu={msg.role === 'user' ? (e) => openUserMsgMenu(e, msg) : undefined}
               >
                 <div className="msg-body">
-                  {msg.blocks && msg.blocks.length > 0 ? (
+                  {msg.role === 'user' ? (
+                    <div className="msg-markdown">
+                      {(() => {
+                        const trimmed = msg.content.trim();
+                        const m = trimmed.match(/^(\/[a-zA-Z0-9_-]+)([\s\S]*)$/);
+                        const skillName = m ? m[1].slice(1).toLowerCase() : '';
+                        const matchedSkill = skillName
+                          ? skills.find((s) => s.name.toLowerCase() === skillName)
+                          : undefined;
+                        if (m && matchedSkill) {
+                          return (
+                            <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                              <button
+                                type="button"
+                                className="md-file-link"
+                                style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}
+                                title={`Open ${matchedSkill.name} (${matchedSkill.path})`}
+                                onClick={() => onOpenFile(matchedSkill.path)}
+                              >
+                                {m[1]}
+                              </button>
+                              {m[2]}
+                            </p>
+                          );
+                        }
+                        return (
+                          <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{msg.content}</p>
+                        );
+                      })()}
+                    </div>
+                  ) : msg.blocks && msg.blocks.length > 0 ? (
                     renderBlocks(msg.blocks, onOpenFile, project.path)
                   ) : (
                     <div className="msg-markdown">
