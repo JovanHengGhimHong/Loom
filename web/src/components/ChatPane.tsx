@@ -415,6 +415,11 @@ export function ChatPane({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const folderMenuRef = useRef<HTMLDivElement | null>(null);
   const msgMenuRef = useRef<HTMLDivElement | null>(null);
+  const wsStateRef = useRef<{
+    threadId: string | null;
+    ws: WebSocket | null;
+    ready: Promise<void> | null;
+  }>({ threadId: null, ws: null, ready: null });
 
   useEffect(() => {
     if (thread?.id) {
@@ -519,6 +524,26 @@ export function ChatPane({
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${proto}//${window.location.host}/ws/chat?threadId=${encodeURIComponent(thread.id)}`;
     const ws = new WebSocket(wsUrl);
+    const ready = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 1500);
+      ws.addEventListener(
+        'open',
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+      ws.addEventListener(
+        'error',
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+    });
+    wsStateRef.current = { threadId: thread.id, ws, ready };
 
     ws.onmessage = (evt) => {
       if (cancelled) return;
@@ -617,6 +642,20 @@ export function ChatPane({
 
       const targetThread = thread ?? (await onEnsureThread(selectedProvider, selectedModel));
       if (!targetThread) return;
+
+      // Ensure WS subscription is open before POSTing so early stream events are not dropped
+      if (
+        wsStateRef.current.threadId !== targetThread.id ||
+        wsStateRef.current.ws?.readyState !== WebSocket.OPEN
+      ) {
+        await new Promise<void>((r) => setTimeout(r, 20));
+        if (
+          wsStateRef.current.threadId === targetThread.id &&
+          wsStateRef.current.ready
+        ) {
+          await wsStateRef.current.ready;
+        }
+      }
 
       setError(null);
       setQuotaWarning(null);

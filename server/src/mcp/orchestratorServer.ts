@@ -1,6 +1,7 @@
 import readline from 'node:readline';
 
-const BASE_URL = (process.env.HARNESS_API_URL || 'http://localhost:3141').replace(/\/+$/, '');
+const DEFAULT_PORT = process.env.PORT || '3141';
+const BASE_URL = (process.env.HARNESS_API_URL || `http://localhost:${DEFAULT_PORT}`).replace(/\/+$/, '');
 
 interface JsonRpcRequest {
   jsonrpc?: string;

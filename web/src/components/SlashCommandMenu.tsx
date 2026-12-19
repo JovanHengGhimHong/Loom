@@ -81,15 +81,13 @@ export function SlashCommandMenu({
   const projectSkills = items.filter((i) => i.kind === 'skill' && i.skill.scope === 'project');
   const globalSkills = items.filter((i) => i.kind === 'skill' && i.skill.scope === 'global');
 
-  let globalIdx = 0;
-
   const renderGroup = (title: string, groupItems: SlashMenuItem[]) => {
     if (groupItems.length === 0) return null;
     return (
       <div key={title}>
         <div className="model-section-hdr">{title}</div>
         {groupItems.map((item) => {
-          const idx = globalIdx++;
+          const idx = items.indexOf(item);
           const isActive = idx === activeIndex;
           const label = item.kind === 'command' ? `/${item.command.name}` : `/${item.skill.name}`;
           const rawDesc =

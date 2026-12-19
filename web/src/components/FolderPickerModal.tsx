@@ -195,7 +195,7 @@ export function FolderPickerModal({
             <button
               type="button"
               className="btn primary"
-              disabled={submitting || !(browse?.currentPath || pathInput.trim())}
+              disabled={loading || submitting || !(browse?.currentPath || pathInput.trim())}
               onClick={() => void handleConfirm(browse?.currentPath || pathInput)}
             >
               {submitting ? 'Opening...' : 'Open This Folder'}

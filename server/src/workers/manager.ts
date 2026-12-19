@@ -79,6 +79,7 @@ export class WorkerManager {
     worker.summary = 'Cancelled by user.';
     this.appendLog(worker, '\n[worker] Cancelled by user.\n');
     this.broadcast({ type: 'worker_update', worker });
+    this.notifyDone(worker);
     return true;
   }
 
@@ -107,10 +108,15 @@ export class WorkerManager {
   }
 
   private resolveCwd(requestedCwd: string): string {
-    if (requestedCwd && fs.existsSync(requestedCwd) && fs.statSync(requestedCwd).isDirectory()) {
-      return path.resolve(requestedCwd);
+    const trimmed = requestedCwd?.trim() ?? '';
+    if (!trimmed) {
+      return os.homedir();
     }
-    return os.homedir();
+    const resolved = path.resolve(trimmed);
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+      throw new Error(`Invalid working directory: ${resolved}`);
+    }
+    return resolved;
   }
 
   private notifyDone(worker: WorkerRecord): void {
@@ -167,6 +173,7 @@ export class WorkerManager {
     const child = spawn(shell, args, {
       cwd,
       env: process.env,
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -174,6 +181,12 @@ export class WorkerManager {
       if (child.pid && process.platform === 'win32') {
         try {
           spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+        } catch {
+          child.kill('SIGTERM');
+        }
+      } else if (child.pid && process.platform !== 'win32') {
+        try {
+          process.kill(-child.pid, 'SIGTERM');
         } catch {
           child.kill('SIGTERM');
         }

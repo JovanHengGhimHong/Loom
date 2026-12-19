@@ -34,7 +34,6 @@ export function BtwModal({
   const [error, setError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const initializedRef = useRef(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -51,95 +50,140 @@ export function BtwModal({
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages.length, streamingText]);
 
+  // Separate WS teardown on unmount so parent prop updates never drop the socket
+  useEffect(() => {
+    return () => {
+      wsRef.current?.close();
+      wsRef.current = null;
+    };
+  }, []);
+
   const connectAndSend = useCallback(
     async (targetThreadId: string, text: string) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(
-          `${proto}//${window.location.host}/ws/chat?threadId=${encodeURIComponent(targetThreadId)}`,
-        );
-        wsRef.current = ws;
+      try {
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+          wsRef.current?.close();
+          const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const ws = new WebSocket(
+            `${proto}//${window.location.host}/ws/chat?threadId=${encodeURIComponent(targetThreadId)}`,
+          );
+          wsRef.current = ws;
 
-        ws.onmessage = (evt) => {
-          let event: ChatStreamEvent;
-          try {
-            event = JSON.parse(evt.data) as ChatStreamEvent;
-          } catch {
-            return;
-          }
-          if (event.type === 'text_delta') {
-            setStreamingText((prev) => prev + event.text);
-          } else if (event.type === 'done') {
-            setIsStreaming(false);
-            setStreamingText('');
-            setMessages((prev) => {
-              if (prev.some((m) => m.id === event.message.id)) return prev;
-              return [...prev, event.message];
-            });
-          } else if (event.type === 'error') {
-            setIsStreaming(false);
-            setStreamingText('');
-            setError(event.message);
-          }
-        };
+          ws.onmessage = (evt) => {
+            let event: ChatStreamEvent;
+            try {
+              event = JSON.parse(evt.data) as ChatStreamEvent;
+            } catch {
+              return;
+            }
+            if (event.type === 'text_delta') {
+              setStreamingText((prev) => prev + event.text);
+            } else if (event.type === 'quota_exhausted') {
+              setIsStreaming(false);
+              setStreamingText('');
+              setError(event.reason || `Subscription quota exhausted for ${event.provider}.`);
+            } else if (event.type === 'done') {
+              setIsStreaming(false);
+              setStreamingText('');
+              setMessages((prev) => {
+                if (prev.some((m) => m.id === event.message.id)) return prev;
+                return [...prev, event.message];
+              });
+            } else if (event.type === 'error') {
+              setIsStreaming(false);
+              setStreamingText('');
+              setError(event.message);
+            }
+          };
 
-        await new Promise<void>((resolve) => {
-          ws.onopen = () => resolve();
-          ws.onerror = () => resolve();
-          setTimeout(resolve, 600);
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              reject(new Error('WebSocket connection timed out.'));
+            }, 3000);
+            ws.onopen = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+            ws.onerror = () => {
+              clearTimeout(timer);
+              reject(new Error('WebSocket connection failed.'));
+            };
+          });
+        }
+
+        setError(null);
+        setIsStreaming(true);
+        setStreamingText('');
+        const { userMessage } = await api.sendMessage(targetThreadId, {
+          content: text,
+          provider,
+          model,
+          permissionMode,
+          mode: 'cli',
         });
+        setMessages((prev) => [...prev, userMessage]);
+      } catch (err) {
+        setIsStreaming(false);
+        setStreamingText('');
+        throw err;
       }
-
-      setError(null);
-      setIsStreaming(true);
-      setStreamingText('');
-      const { userMessage } = await api.sendMessage(targetThreadId, {
-        content: text,
-        provider,
-        model,
-        permissionMode,
-        mode: 'cli',
-      });
-      setMessages((prev) => [...prev, userMessage]);
     },
     [model, permissionMode, provider],
   );
 
+  const initDepsRef = useRef({
+    activeThreadId,
+    lastMessageId,
+    projectId,
+    provider,
+    model,
+    initialQuestion,
+  });
+
   useEffect(() => {
-    if (initializedRef.current) return;
-    initializedRef.current = true;
+    let cancelled = false;
+    const {
+      activeThreadId: initThreadId,
+      lastMessageId: initLastMsgId,
+      projectId: initProjectId,
+      provider: initProvider,
+      model: initModel,
+      initialQuestion: initQ,
+    } = initDepsRef.current;
 
     const start = async () => {
-      const q = initialQuestion.trim();
+      const q = initQ.trim();
       const shortTitle = q ? `BTW: ${q.slice(0, 42)}${q.length > 42 ? '...' : ''}` : 'BTW Side-Chat';
       try {
         const thread =
-          activeThreadId && lastMessageId
-            ? await api.forkThread(activeThreadId, {
-                fromMessageId: lastMessageId,
+          initThreadId && initLastMsgId
+            ? await api.forkThread(initThreadId, {
+                fromMessageId: initLastMsgId,
                 title: shortTitle,
               })
-            : await api.createThread(projectId, {
+            : await api.createThread(initProjectId, {
                 title: shortTitle,
-                provider,
-                model,
+                provider: initProvider,
+                model: initModel,
               });
+        if (cancelled) return;
         setBtwThreadId(thread.id);
         if (q) {
           await connectAndSend(thread.id, q);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to start side-chat');
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to start side-chat');
+        }
       }
     };
 
     void start();
 
     return () => {
-      wsRef.current?.close();
-      wsRef.current = null;
+      cancelled = true;
     };
-  }, [activeThreadId, connectAndSend, initialQuestion, lastMessageId, model, projectId, provider]);
+  }, [connectAndSend]);
 
   const handleSendFollowUp = async () => {
     const trimmed = followUp.trim();

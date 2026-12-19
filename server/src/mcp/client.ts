@@ -201,26 +201,59 @@ export class McpClient {
     }
 
     const contentType = res.headers.get('content-type') || '';
-    const text = await res.text();
     let parsed: JsonRpcResponse | null = null;
 
     if (contentType.includes('text/event-stream')) {
-      for (const line of text.split('\n')) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('data:')) {
-          const dataStr = trimmed.slice(5).trim();
-          if (!dataStr || dataStr === '[DONE]') continue;
-          try {
-            const candidate = JSON.parse(dataStr) as JsonRpcResponse;
-            if (candidate.id === id || candidate.result !== undefined || candidate.error) {
-              parsed = candidate;
+      if (!res.body) {
+        throw new Error('Empty MCP SSE response body.');
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        while (!parsed) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let newlineIdx = buffer.indexOf('\n');
+          while (newlineIdx !== -1) {
+            const line = buffer.slice(0, newlineIdx).trim();
+            buffer = buffer.slice(newlineIdx + 1);
+            if (line.startsWith('data:')) {
+              const dataStr = line.slice(5).trim();
+              if (dataStr && dataStr !== '[DONE]') {
+                try {
+                  const candidate = JSON.parse(dataStr) as JsonRpcResponse;
+                  if (candidate.id === id) {
+                    parsed = candidate;
+                    break;
+                  }
+                } catch {
+                  // ignore non-json SSE line
+                }
+              }
             }
-          } catch {
-            // ignore non-json SSE line
+            newlineIdx = buffer.indexOf('\n');
           }
         }
+        if (!parsed && buffer.trim().startsWith('data:')) {
+          const dataStr = buffer.trim().slice(5).trim();
+          if (dataStr && dataStr !== '[DONE]') {
+            try {
+              const candidate = JSON.parse(dataStr) as JsonRpcResponse;
+              if (candidate.id === id) {
+                parsed = candidate;
+              }
+            } catch {
+              // ignore non-json trailing SSE line
+            }
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
       }
     } else {
+      const text = await res.text();
       parsed = JSON.parse(text) as JsonRpcResponse;
     }
 

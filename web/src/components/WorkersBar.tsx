@@ -57,7 +57,9 @@ export function WorkersBar({ onOpenUsage }: WorkersBarProps) {
         } else if (msg.type === 'worker_log') {
           setWorkers((prev) =>
             prev.map((w) =>
-              w.id === msg.workerId ? { ...w, logs: [...w.logs, msg.chunk] } : w,
+              w.id === msg.workerId
+                ? { ...w, logs: [...w.logs, msg.chunk].slice(-500) }
+                : w,
             ),
           );
         }

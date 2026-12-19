@@ -142,13 +142,18 @@ function scanSkillRoot(root: SkillRoot): SkillInfo[] {
       if (!fs.existsSync(skillMdPath) || !fs.statSync(skillMdPath).isFile()) {
         continue;
       }
-      const raw = fs.readFileSync(skillMdPath, 'utf8');
+      // Reject symlinks that resolve outside the allowed skill root
+      if (!isPathInsideRoot(skillMdPath, root.dir)) {
+        continue;
+      }
+      const realSkillPath = fs.realpathSync(skillMdPath);
+      const raw = fs.readFileSync(realSkillPath, 'utf8');
       const { name, description } = parseSkillFrontmatter(raw, entry.name);
       found.push({
         name,
         description,
         scope: root.scope,
-        path: skillMdPath,
+        path: realSkillPath,
         source: root.source,
       });
     } catch {
@@ -160,8 +165,14 @@ function scanSkillRoot(root: SkillRoot): SkillInfo[] {
 }
 
 function isPathInsideRoot(targetPath: string, rootDir: string): boolean {
-  const resolvedTarget = path.resolve(targetPath);
-  const resolvedRoot = path.resolve(rootDir);
+  let resolvedTarget: string;
+  let resolvedRoot: string;
+  try {
+    resolvedTarget = fs.realpathSync(targetPath);
+    resolvedRoot = fs.realpathSync(rootDir);
+  } catch {
+    return false;
+  }
   const isWin = process.platform === 'win32';
   const targetCmp = isWin ? resolvedTarget.toLowerCase() : resolvedTarget;
   const rootCmp = isWin ? resolvedRoot.toLowerCase() : resolvedRoot;
@@ -222,25 +233,38 @@ skillsRouter.get('/skills/content', (req, res) => {
     return;
   }
 
-  const roots = getAllowedSkillRoots(projectPath);
-  const allowed = roots.some((r) => isPathInsideRoot(resolvedTarget, r.dir));
-  if (!allowed) {
-    res.status(403).json({ error: 'Skill path is outside allowed skill roots.' });
-    return;
-  }
-
   if (!fs.existsSync(resolvedTarget) || !fs.statSync(resolvedTarget).isFile()) {
     res.status(404).json({ error: 'Skill file not found.' });
     return;
   }
 
+  let realTarget: string;
   try {
-    const content = fs.readFileSync(resolvedTarget, 'utf8');
-    const folderName = path.basename(path.dirname(resolvedTarget));
+    realTarget = fs.realpathSync(resolvedTarget);
+  } catch {
+    res.status(404).json({ error: 'Skill file not found.' });
+    return;
+  }
+
+  if (path.basename(realTarget).toLowerCase() !== 'skill.md') {
+    res.status(403).json({ error: 'Only SKILL.md files can be read via this endpoint.' });
+    return;
+  }
+
+  const roots = getAllowedSkillRoots(projectPath);
+  const allowed = roots.some((r) => isPathInsideRoot(realTarget, r.dir));
+  if (!allowed) {
+    res.status(403).json({ error: 'Skill path is outside allowed skill roots.' });
+    return;
+  }
+
+  try {
+    const content = fs.readFileSync(realTarget, 'utf8');
+    const folderName = path.basename(path.dirname(realTarget));
     const { name } = parseSkillFrontmatter(content, folderName);
     res.json({
       name,
-      path: resolvedTarget,
+      path: realTarget,
       content,
     });
   } catch (err) {
