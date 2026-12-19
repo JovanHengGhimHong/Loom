@@ -39,6 +39,11 @@ export default function App() {
   const [rightWidth, setRightWidth] = useState(520);
   const draggingRef = useRef<'left' | 'right' | null>(null);
   const streamingThreadsRef = useRef<Set<string>>(new Set());
+  const activeThreadIdRef = useRef<string | null>(activeThreadId);
+
+  useEffect(() => {
+    activeThreadIdRef.current = activeThreadId;
+  }, [activeThreadId]);
 
   const loadThreadsForProject = useCallback(async (projectId: string) => {
     const threads = await api.listThreads(projectId);
@@ -136,8 +141,12 @@ export default function App() {
       if (streamingThreadsRef.current.has(prevThreadId)) return;
       try {
         const msgs = await api.listMessages(prevThreadId);
-        if (msgs.length === 0) {
-          await api.deleteThread(prevThreadId);
+        if (
+          msgs.length === 0 &&
+          activeThreadIdRef.current !== prevThreadId &&
+          !streamingThreadsRef.current.has(prevThreadId)
+        ) {
+          await api.deleteThread(prevThreadId, { onlyIfEmpty: true });
           setThreadsByProject((prev) => {
             const next: Record<string, Thread[]> = {};
             for (const [pid, list] of Object.entries(prev)) {
@@ -186,9 +195,12 @@ export default function App() {
     });
     setActiveProjectId(created.id);
     const existingThreads = await loadThreadsForProject(created.id);
-    const nextId = existingThreads[0]?.id ?? null;
+    const nextThread =
+      existingThreads.find((t) => !t.archived) ?? existingThreads[0] ?? null;
+    const nextId = nextThread?.id ?? null;
     void cleanupEmptyThread(activeThreadId, nextId);
     setActiveThreadId(nextId);
+    applyThreadModel(nextThread);
   };
 
   const handleDeleteProject = async (projectId: string) => {
@@ -198,7 +210,11 @@ export default function App() {
       if (activeProjectId === projectId) {
         const fallback = next[0] ?? null;
         setActiveProjectId(fallback?.id ?? null);
-        setActiveThreadId(fallback ? threadsByProject[fallback.id]?.[0]?.id ?? null : null);
+        const fallbackThreads = fallback ? threadsByProject[fallback.id] ?? [] : [];
+        const fallbackThread =
+          fallbackThreads.find((t) => !t.archived) ?? fallbackThreads[0] ?? null;
+        setActiveThreadId(fallbackThread?.id ?? null);
+        applyThreadModel(fallbackThread);
       }
       return next;
     });
@@ -315,6 +331,7 @@ export default function App() {
     }));
     setActiveProjectId(forkedThread.projectId);
     setActiveThreadId(forkedThread.id);
+    applyThreadModel(forkedThread);
   };
 
   const handleOpenFile = useCallback((path: string) => {
@@ -419,24 +436,24 @@ export default function App() {
         />
       </main>
 
-      {rightOpen && (
-        <>
-          <div
-            className="pane-resizer"
-            onMouseDown={() => {
-              draggingRef.current = 'right';
-              document.body.style.cursor = 'col-resize';
-            }}
-          />
+      <div
+        className="pane-resizer"
+        style={{ display: rightOpen ? undefined : 'none' }}
+        onMouseDown={() => {
+          draggingRef.current = 'right';
+          document.body.style.cursor = 'col-resize';
+        }}
+      />
 
-          <section className="pane-right" style={{ width: rightWidth }}>
-            <RightPanel
-              projectPath={activeThread?.worktreePath || activeProject?.path || null}
-              openFileRequest={openFileRequest}
-            />
-          </section>
-        </>
-      )}
+      <section
+        className="pane-right"
+        style={{ width: rightWidth, display: rightOpen ? undefined : 'none' }}
+      >
+        <RightPanel
+          projectPath={activeThread?.worktreePath || activeProject?.path || null}
+          openFileRequest={openFileRequest}
+        />
+      </section>
 
       {showFolderPicker && (
         <FolderPickerModal

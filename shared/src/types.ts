@@ -19,6 +19,7 @@ export interface Thread {
   parentThreadId: string | null;
   forkFromMessageId: string | null;
   worktreePath?: string | null;
+  ownsWorktree?: boolean;
   title: string;
   provider: ProviderId;
   model?: string | null;
