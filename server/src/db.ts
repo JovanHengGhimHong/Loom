@@ -1,255 +1,404 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { ensureHarnessHomeDir } from './config.js';
-import type { ApiUsageSummary, ContentBlock, ExecutionMode, Message, Project, ProviderId, Thread } from './types.js';
+import type {
+  ApiUsageSummary,
+  ContentBlock,
+  ExecutionMode,
+  Message,
+  Project,
+  ProviderId,
+  Thread,
+} from './types.js';
 
 const dbDir = ensureHarnessHomeDir();
-export const DB_PATH = path.join(dbDir, 'state.db');
+export const DB_PATH = path.join(dbDir, 'state.json');
+const LEGACY_SQLITE_PATH = path.join(dbDir, 'state.db');
 
-const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS projects (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    path TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS threads (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    parent_thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,
-    fork_from_message_id TEXT,
-    title TEXT NOT NULL,
-    provider TEXT NOT NULL DEFAULT 'claude',
-    cli_session_id TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS messages (
-    id TEXT PRIMARY KEY,
-    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    role TEXT NOT NULL,
-    content TEXT NOT NULL,
-    blocks TEXT NOT NULL,
-    created_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS usage_logs (
-    id TEXT PRIMARY KEY,
-    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    provider TEXT NOT NULL,
-    mode TEXT NOT NULL DEFAULT 'cli',
-    model TEXT,
-    input_tokens INTEGER NOT NULL DEFAULT 0,
-    output_tokens INTEGER NOT NULL DEFAULT 0,
-    cost_usd REAL NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_threads_project ON threads(project_id);
-  CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, created_at);
-  CREATE INDEX IF NOT EXISTS idx_usage_thread ON usage_logs(thread_id);
-`);
-
-// Safe migrations for existing state.db created in M1
-{
-  const cols = db.prepare('PRAGMA table_info(usage_logs)').all() as unknown as Array<{ name: string }>;
-  const colNames = new Set(cols.map((c) => c.name));
-  if (!colNames.has('mode')) {
-    db.exec("ALTER TABLE usage_logs ADD COLUMN mode TEXT NOT NULL DEFAULT 'cli'");
-  }
-  if (!colNames.has('model')) {
-    db.exec('ALTER TABLE usage_logs ADD COLUMN model TEXT');
-  }
-  if (!colNames.has('cost_usd')) {
-    db.exec('ALTER TABLE usage_logs ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0');
-  }
-}
-
-interface ProjectRow {
+interface UsageLogEntry {
   id: string;
-  name: string;
-  path: string;
-  created_at: string;
+  threadId: string;
+  provider: ProviderId;
+  mode: ExecutionMode;
+  model: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  createdAt: string;
 }
 
-interface ThreadRow {
-  id: string;
-  project_id: string;
-  parent_thread_id: string | null;
-  fork_from_message_id: string | null;
-  title: string;
-  provider: string;
-  cli_session_id: string | null;
-  created_at: string;
-  updated_at: string;
+interface StateStore {
+  projects: Project[];
+  threads: Thread[];
+  messages: Message[];
+  usageLogs: UsageLogEntry[];
 }
 
-interface MessageRow {
-  id: string;
-  thread_id: string;
-  role: string;
-  content: string;
-  blocks: string;
-  created_at: string;
-}
-
-function rowToProject(row: ProjectRow): Project {
+function emptyState(): StateStore {
   return {
-    id: row.id,
-    name: row.name,
-    path: row.path,
-    createdAt: row.created_at,
+    projects: [],
+    threads: [],
+    messages: [],
+    usageLogs: [],
   };
 }
 
-function rowToThread(row: ThreadRow): Thread {
-  return {
-    id: row.id,
-    projectId: row.project_id,
-    parentThreadId: row.parent_thread_id,
-    forkFromMessageId: row.fork_from_message_id,
-    title: row.title,
-    provider: (row.provider === 'agy' ? 'agy' : 'claude') as ProviderId,
-    cliSessionId: row.cli_session_id,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-function rowToMessage(row: MessageRow): Message {
-  let blocks: ContentBlock[] = [];
-  try {
-    const parsed = JSON.parse(row.blocks) as unknown;
-    if (Array.isArray(parsed)) {
-      blocks = parsed as ContentBlock[];
+function loadState(): StateStore {
+  ensureHarnessHomeDir();
+  if (!fs.existsSync(DB_PATH)) {
+    if (fs.existsSync(LEGACY_SQLITE_PATH)) {
+      console.warn(
+        `[db] Legacy SQLite database detected at ${LEGACY_SQLITE_PATH} with no state.json; leaving state.db untouched.`
+      );
     }
-  } catch {
-    blocks = row.content ? [{ type: 'text', text: row.content }] : [];
+    return emptyState();
   }
-  return {
-    id: row.id,
-    threadId: row.thread_id,
-    role: row.role as Message['role'],
-    content: row.content,
-    blocks,
-    createdAt: row.created_at,
-  };
+  try {
+    const raw = fs.readFileSync(DB_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<StateStore>;
+    return {
+      projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+      threads: Array.isArray(parsed.threads)
+        ? parsed.threads.map((t) => ({
+            ...t,
+            parentThreadId: t.parentThreadId ?? null,
+            forkFromMessageId: t.forkFromMessageId ?? null,
+            worktreePath: t.worktreePath ?? null,
+            ownsWorktree:
+              typeof t.ownsWorktree === 'boolean' ? t.ownsWorktree : Boolean(t.worktreePath),
+            cliSessionId: t.cliSessionId ?? null,
+            provider: t.provider === 'claude' ? 'claude' : 'agy',
+            model: typeof t.model === 'string' && t.model.trim() ? t.model.trim() : null,
+            pinned: Boolean(t.pinned),
+            archived: Boolean(t.archived),
+          }))
+        : [],
+      messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+      usageLogs: Array.isArray(parsed.usageLogs) ? parsed.usageLogs : [],
+    };
+  } catch (err) {
+    const backupPath = `${DB_PATH}.corrupt.${Date.now()}`;
+    try {
+      fs.copyFileSync(DB_PATH, backupPath);
+      console.error(
+        `[db] Failed to parse state file at ${DB_PATH}; backed up unreadable file to ${backupPath}:`,
+        err
+      );
+    } catch (backupErr) {
+      console.error(
+        `[db] Failed to parse state file at ${DB_PATH} and could not create backup:`,
+        backupErr
+      );
+      throw err;
+    }
+    return emptyState();
+  }
 }
+
+let state: StateStore = loadState();
+let persistTimer: NodeJS.Timeout | null = null;
+let persistDirty = false;
+let writeChain: Promise<void> = Promise.resolve();
+
+async function writeStateAsync(serialized: string): Promise<void> {
+  ensureHarnessHomeDir();
+  const tmpPath = `${DB_PATH}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    await fs.promises.writeFile(tmpPath, serialized, 'utf8');
+    await fs.promises.rename(tmpPath, DB_PATH);
+  } catch {
+    try {
+      await fs.promises.unlink(tmpPath).catch(() => undefined);
+    } catch {
+      // ignore cleanup error
+    }
+    await fs.promises.writeFile(DB_PATH, serialized, 'utf8');
+  }
+}
+
+export function flushStateSync(): void {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (!persistDirty) {
+    return;
+  }
+  persistDirty = false;
+  ensureHarnessHomeDir();
+  const serialized = JSON.stringify(state, null, 2);
+  const tmpPath = `${DB_PATH}.${process.pid}.sync.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, serialized, 'utf8');
+    fs.renameSync(tmpPath, DB_PATH);
+  } catch {
+    try {
+      if (fs.existsSync(tmpPath)) {
+        fs.unlinkSync(tmpPath);
+      }
+    } catch {
+      // ignore cleanup error
+    }
+    fs.writeFileSync(DB_PATH, serialized, 'utf8');
+  }
+}
+
+function persistState(): void {
+  persistDirty = true;
+  if (persistTimer) {
+    return;
+  }
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    if (!persistDirty) return;
+    persistDirty = false;
+    const serialized = JSON.stringify(state, null, 2);
+    writeChain = writeChain
+      .then(() => writeStateAsync(serialized))
+      .catch((err) => {
+        console.error('[db] Failed to persist state asynchronously:', err);
+      });
+  }, 25);
+}
+
+process.once('beforeExit', () => flushStateSync());
+process.once('SIGINT', () => {
+  flushStateSync();
+  process.exit(0);
+});
+process.once('SIGTERM', () => {
+  flushStateSync();
+  process.exit(0);
+});
 
 export function listProjects(): Project[] {
-  const rows = db.prepare('SELECT id, name, path, created_at FROM projects ORDER BY created_at DESC').all() as unknown as ProjectRow[];
-  return rows.map(rowToProject);
+  return [...state.projects].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export function getProjectById(id: string): Project | null {
-  const row = db.prepare('SELECT id, name, path, created_at FROM projects WHERE id = ?').get(id) as unknown as ProjectRow | undefined;
-  return row ? rowToProject(row) : null;
+  return state.projects.find((p) => p.id === id) ?? null;
 }
 
 export function createProject(name: string, projectPath: string): Project {
-  const id = crypto.randomUUID();
-  const createdAt = new Date().toISOString();
   const normalizedPath = path.resolve(projectPath);
-  db.prepare('INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)').run(id, name, normalizedPath, createdAt);
-  return { id, name, path: normalizedPath, createdAt };
+  const cmp = process.platform === 'win32' ? normalizedPath.toLowerCase() : normalizedPath;
+  const duplicate = state.projects.some(
+    (p) => (process.platform === 'win32' ? p.path.toLowerCase() : p.path) === cmp
+  );
+  if (duplicate) {
+    throw new Error('UNIQUE constraint failed: projects.path');
+  }
+
+  const project: Project = {
+    id: crypto.randomUUID(),
+    name,
+    path: normalizedPath,
+    createdAt: new Date().toISOString(),
+  };
+  state.projects.push(project);
+  persistState();
+  return { ...project };
 }
 
 export function deleteProject(id: string): boolean {
-  const result = db.prepare('DELETE FROM projects WHERE id = ?').run(id);
-  return Number(result.changes) > 0;
+  const before = state.projects.length;
+  state.projects = state.projects.filter((p) => p.id !== id);
+  if (state.projects.length === before) {
+    return false;
+  }
+
+  const removedThreadIds = new Set(
+    state.threads.filter((t) => t.projectId === id).map((t) => t.id)
+  );
+  state.threads = state.threads.filter((t) => t.projectId !== id);
+  state.messages = state.messages.filter((m) => !removedThreadIds.has(m.threadId));
+  state.usageLogs = state.usageLogs.filter((u) => !removedThreadIds.has(u.threadId));
+  persistState();
+  return true;
 }
 
 export function listThreadsByProject(projectId: string): Thread[] {
-  const rows = db
-    .prepare(
-      `SELECT id, project_id, parent_thread_id, fork_from_message_id, title, provider, cli_session_id, created_at, updated_at
-       FROM threads WHERE project_id = ? ORDER BY created_at ASC`
-    )
-    .all(projectId) as unknown as ThreadRow[];
-  return rows.map(rowToThread);
+  return state.threads
+    .filter((t) => t.projectId === projectId)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .map((t) => ({ ...t }));
 }
 
 export function getThreadById(id: string): Thread | null {
-  const row = db
-    .prepare(
-      `SELECT id, project_id, parent_thread_id, fork_from_message_id, title, provider, cli_session_id, created_at, updated_at
-       FROM threads WHERE id = ?`
-    )
-    .get(id) as unknown as ThreadRow | undefined;
-  return row ? rowToThread(row) : null;
+  const found = state.threads.find((t) => t.id === id);
+  return found ? { ...found } : null;
 }
 
 export function createThread(params: {
   projectId: string;
   title?: string;
   provider?: ProviderId;
+  model?: string | null;
   parentThreadId?: string | null;
   forkFromMessageId?: string | null;
+  worktreePath?: string | null;
+  ownsWorktree?: boolean;
   cliSessionId?: string | null;
 }): Thread {
-  const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const title = params.title?.trim() || 'New Chat';
-  const provider: ProviderId = params.provider === 'agy' ? 'agy' : 'claude';
-  const parentThreadId = params.parentThreadId ?? null;
-  const forkFromMessageId = params.forkFromMessageId ?? null;
-  const cliSessionId = params.cliSessionId ?? null;
-
-  db.prepare(
-    `INSERT INTO threads (id, project_id, parent_thread_id, fork_from_message_id, title, provider, cli_session_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, params.projectId, parentThreadId, forkFromMessageId, title, provider, cliSessionId, now, now);
-
-  return {
-    id,
+  const worktreePath = params.worktreePath ?? null;
+  const thread: Thread = {
+    id: crypto.randomUUID(),
     projectId: params.projectId,
-    parentThreadId,
-    forkFromMessageId,
-    title,
-    provider,
-    cliSessionId,
+    parentThreadId: params.parentThreadId ?? null,
+    forkFromMessageId: params.forkFromMessageId ?? null,
+    worktreePath,
+    ownsWorktree:
+      typeof params.ownsWorktree === 'boolean' ? params.ownsWorktree : Boolean(worktreePath),
+    title: params.title?.trim() || 'New Chat',
+    provider: params.provider === 'claude' ? 'claude' : 'agy',
+    model: typeof params.model === 'string' && params.model.trim() ? params.model.trim() : null,
+    cliSessionId: params.cliSessionId ?? null,
+    pinned: false,
+    archived: false,
     createdAt: now,
     updatedAt: now,
   };
+  state.threads.push(thread);
+  persistState();
+  return { ...thread };
 }
 
 export function updateThreadSession(threadId: string, cliSessionId: string): void {
-  const now = new Date().toISOString();
-  db.prepare('UPDATE threads SET cli_session_id = ?, updated_at = ? WHERE id = ?').run(cliSessionId, now, threadId);
+  const thread = state.threads.find((t) => t.id === threadId);
+  if (!thread) return;
+  thread.cliSessionId = cliSessionId;
+  thread.updatedAt = new Date().toISOString();
+  persistState();
 }
 
 export function updateThreadProvider(threadId: string, provider: ProviderId): void {
-  const now = new Date().toISOString();
-  db.prepare('UPDATE threads SET provider = ?, updated_at = ? WHERE id = ?').run(provider, now, threadId);
+  const thread = state.threads.find((t) => t.id === threadId);
+  if (!thread) return;
+  thread.provider = provider;
+  thread.updatedAt = new Date().toISOString();
+  persistState();
+}
+
+export function updateThreadModel(threadId: string, provider: ProviderId, model?: string | null): void {
+  const thread = state.threads.find((t) => t.id === threadId);
+  if (!thread) return;
+  thread.provider = provider;
+  if (model !== undefined) {
+    thread.model = typeof model === 'string' && model.trim() ? model.trim() : null;
+  }
+  thread.updatedAt = new Date().toISOString();
+  persistState();
 }
 
 export function updateThreadTitle(threadId: string, title: string): void {
-  const now = new Date().toISOString();
-  db.prepare('UPDATE threads SET title = ?, updated_at = ? WHERE id = ?').run(title, now, threadId);
+  const thread = state.threads.find((t) => t.id === threadId);
+  if (!thread) return;
+  thread.title = title;
+  thread.updatedAt = new Date().toISOString();
+  persistState();
+}
+
+export function updateThread(
+  threadId: string,
+  patch: { title?: string; pinned?: boolean; archived?: boolean }
+): Thread | null {
+  const thread = state.threads.find((t) => t.id === threadId);
+  if (!thread) return null;
+  if (typeof patch.title === 'string' && patch.title.trim()) {
+    thread.title = patch.title.trim();
+  }
+  if (typeof patch.pinned === 'boolean') {
+    thread.pinned = patch.pinned;
+  }
+  if (typeof patch.archived === 'boolean') {
+    thread.archived = patch.archived;
+  }
+  thread.updatedAt = new Date().toISOString();
+  persistState();
+  return { ...thread };
+}
+
+export function rewindThread(
+  threadId: string,
+  messageId: string
+): { removedContent: string; messages: Message[] } | null {
+  const thread = state.threads.find((t) => t.id === threadId);
+  if (!thread) return null;
+
+  const threadMessages = state.messages.filter((m) => m.threadId === threadId);
+  const targetIdx = threadMessages.findIndex((m) => m.id === messageId);
+  if (targetIdx === -1) return null;
+
+  const removedContent = threadMessages[targetIdx].content;
+  const idsToRemove = new Set(threadMessages.slice(targetIdx).map((m) => m.id));
+  state.messages = state.messages.filter((m) => !idsToRemove.has(m.id));
+
+  // Clear cliSessionId so the CLI does not replay truncated context on the next turn
+  thread.cliSessionId = null;
+  thread.updatedAt = new Date().toISOString();
+  persistState();
+
+  return {
+    removedContent,
+    messages: listMessagesByThread(threadId),
+  };
+}
+
+export function updateThreadWorktree(threadId: string, worktreePath: string | null): void {
+  const thread = state.threads.find((t) => t.id === threadId);
+  if (!thread) return;
+  thread.worktreePath = worktreePath;
+  if (!worktreePath) {
+    thread.ownsWorktree = false;
+  }
+  thread.updatedAt = new Date().toISOString();
+  persistState();
+}
+
+export function isWorktreeReferencedByOtherThread(
+  worktreePath: string,
+  excludeThreadId: string
+): boolean {
+  const isWin = process.platform === 'win32';
+  const targetCmp = isWin ? path.resolve(worktreePath).toLowerCase() : path.resolve(worktreePath);
+  return state.threads.some((t) => {
+    if (t.id === excludeThreadId || !t.worktreePath) return false;
+    const cmp = isWin ? path.resolve(t.worktreePath).toLowerCase() : path.resolve(t.worktreePath);
+    return cmp === targetCmp;
+  });
 }
 
 export function touchThread(threadId: string): void {
-  const now = new Date().toISOString();
-  db.prepare('UPDATE threads SET updated_at = ? WHERE id = ?').run(now, threadId);
+  const thread = state.threads.find((t) => t.id === threadId);
+  if (!thread) return;
+  thread.updatedAt = new Date().toISOString();
+  persistState();
 }
 
 export function deleteThread(id: string): boolean {
-  const result = db.prepare('DELETE FROM threads WHERE id = ?').run(id);
-  return Number(result.changes) > 0;
+  const before = state.threads.length;
+  state.threads = state.threads.filter((t) => t.id !== id);
+  if (state.threads.length === before) {
+    return false;
+  }
+
+  for (const t of state.threads) {
+    if (t.parentThreadId === id) {
+      t.parentThreadId = null;
+    }
+  }
+  state.messages = state.messages.filter((m) => m.threadId !== id);
+  state.usageLogs = state.usageLogs.filter((u) => u.threadId !== id);
+  persistState();
+  return true;
 }
 
 export function listMessagesByThread(threadId: string): Message[] {
-  const rows = db
-    .prepare('SELECT id, thread_id, role, content, blocks, created_at FROM messages WHERE thread_id = ? ORDER BY rowid ASC')
-    .all(threadId) as unknown as MessageRow[];
-  return rows.map(rowToMessage);
+  return state.messages
+    .filter((m) => m.threadId === threadId)
+    .map((m) => ({ ...m, blocks: [...m.blocks] }));
 }
 
 export function createMessage(params: {
@@ -259,29 +408,29 @@ export function createMessage(params: {
   blocks: ContentBlock[];
   createdAt?: string;
 }): Message {
-  const id = crypto.randomUUID();
-  const createdAt = params.createdAt ?? new Date().toISOString();
-  const blocksJson = JSON.stringify(params.blocks);
-  db.prepare('INSERT INTO messages (id, thread_id, role, content, blocks, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-    id,
-    params.threadId,
-    params.role,
-    params.content,
-    blocksJson,
-    createdAt
-  );
-  touchThread(params.threadId);
-  return {
-    id,
+  const message: Message = {
+    id: crypto.randomUUID(),
     threadId: params.threadId,
     role: params.role,
     content: params.content,
-    blocks: params.blocks,
-    createdAt,
+    blocks: [...params.blocks],
+    createdAt: params.createdAt ?? new Date().toISOString(),
   };
+  state.messages.push(message);
+  const thread = state.threads.find((t) => t.id === params.threadId);
+  if (thread) {
+    thread.updatedAt = new Date().toISOString();
+  }
+  persistState();
+  return { ...message, blocks: [...message.blocks] };
 }
 
-export function forkThread(parentThreadId: string, fromMessageId: string, title?: string): Thread | null {
+export function forkThread(
+  parentThreadId: string,
+  fromMessageId: string,
+  title?: string,
+  worktreePath?: string | null
+): Thread | null {
   const parent = getThreadById(parentThreadId);
   if (!parent) {
     return null;
@@ -294,21 +443,31 @@ export function forkThread(parentThreadId: string, fromMessageId: string, title?
 
   const copiedMessages = messages.slice(0, targetIndex + 1);
   const forkTitle = title?.trim() || `${parent.title} (fork)`;
+  const isNewWorktree = typeof worktreePath === 'string' && worktreePath.trim().length > 0;
+  const effectiveWorktreePath = isNewWorktree ? worktreePath : (parent.worktreePath ?? null);
   const child = createThread({
     projectId: parent.projectId,
     parentThreadId: parent.id,
     forkFromMessageId: fromMessageId,
+    worktreePath: effectiveWorktreePath,
+    ownsWorktree: isNewWorktree,
     title: forkTitle,
     provider: parent.provider,
+    model: parent.model ?? null,
     cliSessionId: null,
   });
 
-  const insertStmt = db.prepare(
-    'INSERT INTO messages (id, thread_id, role, content, blocks, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-  );
   for (const msg of copiedMessages) {
-    insertStmt.run(crypto.randomUUID(), child.id, msg.role, msg.content, JSON.stringify(msg.blocks), msg.createdAt);
+    state.messages.push({
+      id: crypto.randomUUID(),
+      threadId: child.id,
+      role: msg.role,
+      content: msg.content,
+      blocks: [...msg.blocks],
+      createdAt: msg.createdAt,
+    });
   }
+  persistState();
 
   return child;
 }
@@ -322,67 +481,45 @@ export function logUsage(params: {
   outputTokens: number;
   costUsd?: number;
 }): void {
-  const id = crypto.randomUUID();
-  const createdAt = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO usage_logs (id, thread_id, provider, mode, model, input_tokens, output_tokens, cost_usd, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    params.threadId,
-    params.provider,
-    params.mode ?? 'cli',
-    params.model ?? null,
-    params.inputTokens,
-    params.outputTokens,
-    params.costUsd ?? 0,
-    createdAt
-  );
-}
-
-interface UsageAggRow {
-  provider: string;
-  cost_usd: number | null;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  runs: number | null;
+  state.usageLogs.push({
+    id: crypto.randomUUID(),
+    threadId: params.threadId,
+    provider: params.provider,
+    mode: params.mode ?? 'cli',
+    model: params.model ?? null,
+    inputTokens: params.inputTokens,
+    outputTokens: params.outputTokens,
+    costUsd: params.costUsd ?? 0,
+    createdAt: new Date().toISOString(),
+  });
+  persistState();
 }
 
 export function getApiUsageSummary(): ApiUsageSummary {
-  const rows = db
-    .prepare(
-      `SELECT provider,
-              SUM(cost_usd) AS cost_usd,
-              SUM(input_tokens) AS input_tokens,
-              SUM(output_tokens) AS output_tokens,
-              COUNT(*) AS runs
-       FROM usage_logs
-       WHERE mode = 'api' OR cost_usd > 0
-       GROUP BY provider`
-    )
-    .all() as unknown as UsageAggRow[];
-
   const byProvider: ApiUsageSummary['byProvider'] = {};
   let totalCostUsd = 0;
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
 
-  for (const row of rows) {
-    const costUsd = Number(row.cost_usd ?? 0);
-    const inputTokens = Number(row.input_tokens ?? 0);
-    const outputTokens = Number(row.output_tokens ?? 0);
-    const runs = Number(row.runs ?? 0);
-
-    byProvider[row.provider] = {
-      costUsd,
-      inputTokens,
-      outputTokens,
-      runs,
+  for (const entry of state.usageLogs) {
+    if (entry.mode !== 'api' && entry.costUsd <= 0) {
+      continue;
+    }
+    const existing = byProvider[entry.provider] ?? {
+      costUsd: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      runs: 0,
     };
+    existing.costUsd += entry.costUsd;
+    existing.inputTokens += entry.inputTokens;
+    existing.outputTokens += entry.outputTokens;
+    existing.runs += 1;
+    byProvider[entry.provider] = existing;
 
-    totalCostUsd += costUsd;
-    totalInputTokens += inputTokens;
-    totalOutputTokens += outputTokens;
+    totalCostUsd += entry.costUsd;
+    totalInputTokens += entry.inputTokens;
+    totalOutputTokens += entry.outputTokens;
   }
 
   return {

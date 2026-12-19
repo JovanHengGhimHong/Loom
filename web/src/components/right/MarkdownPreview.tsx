@@ -94,7 +94,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
               border: 'none',
               background:
                 mode === 'preview' ? 'var(--accent, #58a6ff)' : 'var(--bg-panel, #0d1117)',
-              color: mode === 'preview' ? '#0d1117' : 'var(--text-muted, #8b949e)',
+              color: mode === 'preview' ? '#ffffff' : 'var(--text-muted, #8b949e)',
               fontSize: 12,
               fontWeight: 600,
               cursor: 'pointer',
@@ -114,7 +114,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
               border: 'none',
               borderLeft: '1px solid var(--border, #30363d)',
               background: mode === 'edit' ? 'var(--accent, #58a6ff)' : 'var(--bg-panel, #0d1117)',
-              color: mode === 'edit' ? '#0d1117' : 'var(--text-muted, #8b949e)',
+              color: mode === 'edit' ? '#ffffff' : 'var(--text-muted, #8b949e)',
               fontSize: 12,
               fontWeight: 600,
               cursor: 'pointer',

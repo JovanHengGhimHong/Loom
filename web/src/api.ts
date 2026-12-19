@@ -1,13 +1,21 @@
 import type {
   ApiUsageSummary,
   ExecutionMode,
+  FolderBrowseResult,
   MaskedHarnessConfig,
+  McpServerConfig,
+  McpTestResult,
+  MergedMcpResponse,
   Message,
+  ModelCatalog,
+  PermissionMode,
   Project,
   ProviderName,
+  SkillInfo,
   Thread,
   UpdateHarnessConfigPayload,
   UsageProbeResult,
+  WorkerRecord,
 } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -50,10 +58,21 @@ export const api = {
     return request('/api/projects');
   },
 
-  createProject(payload: { name: string; path: string }): Promise<Project> {
+  createProject(payload: { path: string; name?: string }): Promise<Project> {
     return request('/api/projects', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  browseFolders(dirPath?: string): Promise<FolderBrowseResult> {
+    const query = dirPath ? `?path=${encodeURIComponent(dirPath)}` : '';
+    return request(`/api/fs/browse${query}`);
+  },
+
+  pickNativeFolder(): Promise<{ path: string | null; cancelled?: boolean }> {
+    return request('/api/fs/pick-folder', {
+      method: 'POST',
     });
   },
 
@@ -69,7 +88,7 @@ export const api = {
 
   createThread(
     projectId: string,
-    payload: { title?: string; provider?: ProviderName } = {},
+    payload: { title?: string; provider?: ProviderName; model?: string } = {},
   ): Promise<Thread> {
     return request(`/api/projects/${encodeURIComponent(projectId)}/threads`, {
       method: 'POST',
@@ -79,11 +98,47 @@ export const api = {
 
   forkThread(
     threadId: string,
-    payload: { fromMessageId: string; title?: string },
+    payload: { fromMessageId: string; title?: string; useWorktree?: boolean },
   ): Promise<Thread> {
     return request(`/api/threads/${encodeURIComponent(threadId)}/fork`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  updateThread(
+    threadId: string,
+    payload: { title?: string; pinned?: boolean; archived?: boolean },
+  ): Promise<Thread> {
+    return request(`/api/threads/${encodeURIComponent(threadId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteThread(
+    threadId: string,
+    opts?: { onlyIfEmpty?: boolean },
+  ): Promise<{ ok: boolean; skipped?: boolean }> {
+    const query = opts?.onlyIfEmpty ? '?onlyIfEmpty=true' : '';
+    return request(`/api/threads/${encodeURIComponent(threadId)}${query}`, {
+      method: 'DELETE',
+    });
+  },
+
+  rewindThread(
+    threadId: string,
+    messageId: string,
+  ): Promise<{ removedContent: string; messages: Message[] }> {
+    return request(`/api/threads/${encodeURIComponent(threadId)}/rewind`, {
+      method: 'POST',
+      body: JSON.stringify({ messageId }),
+    });
+  },
+
+  deleteThreadWorktree(threadId: string): Promise<{ ok: boolean; thread: Thread | null }> {
+    return request(`/api/threads/${encodeURIComponent(threadId)}/worktree`, {
+      method: 'DELETE',
     });
   },
 
@@ -96,6 +151,8 @@ export const api = {
     payload: {
       content: string;
       provider?: ProviderName;
+      model?: string;
+      permissionMode?: PermissionMode;
       mode?: ExecutionMode;
       confirmApiFallback?: boolean;
     },
@@ -130,6 +187,80 @@ export const api = {
   updateConfig(payload: UpdateHarnessConfigPayload): Promise<MaskedHarnessConfig> {
     return request('/api/config', {
       method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getModels(): Promise<ModelCatalog> {
+    return request('/api/models');
+  },
+
+  listSkills(projectPath?: string | null): Promise<SkillInfo[]> {
+    const query = projectPath ? `?projectPath=${encodeURIComponent(projectPath)}` : '';
+    return request(`/api/skills${query}`);
+  },
+
+  listWorkers(): Promise<WorkerRecord[]> {
+    return request('/api/workers');
+  },
+
+  getWorker(workerId: string): Promise<WorkerRecord> {
+    return request(`/api/workers/${encodeURIComponent(workerId)}`);
+  },
+
+  runBackgroundTask(payload: {
+    label?: string;
+    command: string;
+    cwd: string;
+    threadId?: string | null;
+  }): Promise<WorkerRecord> {
+    return request('/api/workers/task', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  spawnSubagent(payload: {
+    role?: string;
+    prompt: string;
+    provider?: ProviderName;
+    cwd: string;
+    threadId?: string | null;
+  }): Promise<WorkerRecord> {
+    return request('/api/workers/subagent', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  cancelWorker(workerId: string): Promise<{ ok: boolean; cancelled: boolean }> {
+    return request(`/api/workers/${encodeURIComponent(workerId)}/cancel`, {
+      method: 'POST',
+    });
+  },
+
+  getMcpConfig(projectPath?: string): Promise<MergedMcpResponse> {
+    const query = projectPath ? `?projectPath=${encodeURIComponent(projectPath)}` : '';
+    return request(`/api/mcp${query}`);
+  },
+
+  saveMcpConfig(payload: {
+    scope: 'global' | 'project';
+    projectPath?: string;
+    mcpServers: Record<string, McpServerConfig>;
+  }): Promise<MergedMcpResponse> {
+    return request('/api/mcp', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  testMcpServer(payload: {
+    name: string;
+    server: McpServerConfig;
+  }): Promise<McpTestResult> {
+    return request('/api/mcp/test', {
+      method: 'POST',
       body: JSON.stringify(payload),
     });
   },
