@@ -17,7 +17,8 @@ export const HARNESS_HOME_DIR = process.env.AGENT_HARNESS_HOME
 export const GLOBAL_CONFIG_PATH = path.join(HARNESS_HOME_DIR, 'config.json');
 
 const DEFAULT_VOICE_CONFIG: VoiceConfig = {
-  engine: 'web-speech',
+  engine: 'local-whisper',
+  whisperModel: 'base.en',
   language: 'en-US',
 };
 
@@ -88,7 +89,11 @@ function mergeConfig(base: HarnessConfig, override: Partial<HarnessConfig> | nul
       agy: mergeProvider(base.providers.agy, override.providers?.agy),
     },
     voice: {
-      engine: override.voice?.engine ?? base.voice?.engine ?? DEFAULT_VOICE_CONFIG.engine,
+      engine: 'local-whisper',
+      whisperModel:
+        override.voice?.whisperModel ??
+        base.voice?.whisperModel ??
+        DEFAULT_VOICE_CONFIG.whisperModel,
       language: override.voice?.language ?? base.voice?.language ?? DEFAULT_VOICE_CONFIG.language,
     },
   };
@@ -150,7 +155,8 @@ export function getMaskedConfig(projectPath?: string): MaskedHarnessConfig {
       agy: maskProvider('agy', config.providers.agy, config),
     },
     voice: {
-      engine: config.voice?.engine ?? DEFAULT_VOICE_CONFIG.engine,
+      engine: 'local-whisper',
+      whisperModel: config.voice?.whisperModel ?? DEFAULT_VOICE_CONFIG.whisperModel,
       language: config.voice?.language ?? DEFAULT_VOICE_CONFIG.language,
     },
   };
@@ -201,10 +207,13 @@ export function updateGlobalConfig(patch: ConfigUpdatePatch): MaskedHarnessConfi
   }
 
   const nextVoice: VoiceConfig = {
-    engine:
-      patch.voice?.engine === 'gemini' || patch.voice?.engine === 'web-speech'
-        ? patch.voice.engine
-        : current.voice?.engine ?? DEFAULT_VOICE_CONFIG.engine,
+    engine: 'local-whisper',
+    whisperModel:
+      patch.voice?.whisperModel === 'tiny.en' ||
+      patch.voice?.whisperModel === 'base.en' ||
+      patch.voice?.whisperModel === 'small.en'
+        ? patch.voice.whisperModel
+        : current.voice?.whisperModel ?? DEFAULT_VOICE_CONFIG.whisperModel,
     language:
       typeof patch.voice?.language === 'string' && patch.voice.language.trim()
         ? patch.voice.language.trim()

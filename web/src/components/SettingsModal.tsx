@@ -7,6 +7,7 @@ import type {
   McpServerConfig,
   McpTestResult,
   MergedMcpResponse,
+  WhisperModelId,
 } from '../types';
 
 type SettingsTab = 'general' | 'appearance' | 'voice' | 'mcp';
@@ -34,7 +35,7 @@ export function SettingsModal({
   // Config state
   const [claudeCliPath, setClaudeCliPath] = useState('');
   const [agyCliPath, setAgyCliPath] = useState('');
-  const [voiceEngine, setVoiceEngine] = useState<'web-speech' | 'gemini'>('web-speech');
+  const [whisperModel, setWhisperModel] = useState<WhisperModelId>('base.en');
   const [themePref, setThemePref] = useState<ThemePreference>(() => getStoredTheme());
 
   // MCP state
@@ -61,7 +62,7 @@ export function SettingsModal({
       .then((cfg) => {
         setClaudeCliPath(cfg.providers.claude.cliPath ?? '');
         setAgyCliPath(cfg.providers.agy.cliPath ?? '');
-        setVoiceEngine(cfg.voice?.engine ?? 'web-speech');
+        setWhisperModel(cfg.voice?.whisperModel ?? 'base.en');
         if (cfg.theme === 'dark' || cfg.theme === 'light' || cfg.theme === 'system') {
           setThemePref(cfg.theme);
         }
@@ -107,7 +108,7 @@ export function SettingsModal({
             cliPath: agyCliPath.trim() || undefined,
           },
         },
-        voice: { engine: voiceEngine },
+        voice: { engine: 'local-whisper', whisperModel },
       });
       setSavedNotice(true);
       onSaved?.(updated);
@@ -677,17 +678,19 @@ export function SettingsModal({
               {activeTab === 'voice' && (
                 <div className="settings-group" style={{ marginTop: 0 }}>
                   <div className="tool-section-label">Voice Dictation</div>
+                  <p style={{ margin: '0 0 12px 0', fontSize: 12, color: 'var(--text-muted)' }}>
+                    Uses local GPU Whisper (faster-whisper) completely offline.
+                  </p>
                   <div className="form-field" style={{ marginBottom: 0 }}>
-                    <label className="form-label">Dictation Engine</label>
+                    <label className="form-label">Whisper Model</label>
                     <select
                       className="form-input"
-                      value={voiceEngine}
-                      onChange={(e) =>
-                        setVoiceEngine(e.target.value as 'web-speech' | 'gemini')
-                      }
+                      value={whisperModel}
+                      onChange={(e) => setWhisperModel(e.target.value as WhisperModelId)}
                     >
-                      <option value="web-speech">Browser Web Speech API (instant, free)</option>
-                      <option value="gemini">Gemini Audio STT</option>
+                      <option value="base.en">base.en (74M — Recommended)</option>
+                      <option value="tiny.en">tiny.en (39M — Fastest)</option>
+                      <option value="small.en">small.en (244M — Higher Accuracy)</option>
                     </select>
                   </div>
                 </div>

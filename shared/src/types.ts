@@ -86,8 +86,12 @@ export interface ApiUsageSummary {
   >;
 }
 
+export type VoiceEngine = 'local-whisper' | 'web-speech' | 'gemini';
+export type WhisperModelId = 'tiny.en' | 'base.en' | 'small.en';
+
 export interface VoiceConfig {
-  engine: 'web-speech' | 'gemini';
+  engine: VoiceEngine;
+  whisperModel?: WhisperModelId;
   language?: string;
 }
 
