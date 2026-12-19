@@ -217,7 +217,7 @@ export function LeftSidebar({
       <div className="sidebar-header" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <button
           type="button"
-          className={`icon-btn ${activeThreadId === null ? 'active' : ''}`}
+          className={`icon-btn ${activeThreadId === null ? 'active-toggle' : ''}`}
           onClick={onGoHome}
           title="Home"
           aria-label="Home"
