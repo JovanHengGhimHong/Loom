@@ -192,9 +192,11 @@ export default function App() {
     });
     setActiveProjectId(created.id);
     const existingThreads = await loadThreadsForProject(created.id);
-    const nextId = existingThreads[0]?.id ?? null;
+    const nextThread = existingThreads.find((t) => !t.archived) ?? existingThreads[0] ?? null;
+    const nextId = nextThread?.id ?? null;
     void cleanupEmptyThread(activeThreadId, nextId);
     setActiveThreadId(nextId);
+    applyThreadModel(nextThread);
   };
 
   const handleDeleteProject = async (projectId: string) => {
@@ -204,7 +206,11 @@ export default function App() {
       if (activeProjectId === projectId) {
         const fallback = next[0] ?? null;
         setActiveProjectId(fallback?.id ?? null);
-        setActiveThreadId(fallback ? threadsByProject[fallback.id]?.[0]?.id ?? null : null);
+        const fallbackThreads = fallback ? threadsByProject[fallback.id] ?? [] : [];
+        const fallbackThread =
+          fallbackThreads.find((t) => !t.archived) ?? fallbackThreads[0] ?? null;
+        setActiveThreadId(fallbackThread?.id ?? null);
+        applyThreadModel(fallbackThread);
       }
       return next;
     });
