@@ -17,6 +17,7 @@ export interface Thread {
   title: string;
   provider: ProviderName;
   model?: string | null;
+  permissionMode?: PermissionMode;
   cliSessionId: string | null;
   pinned?: boolean;
   archived?: boolean;
