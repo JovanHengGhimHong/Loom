@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Mic, Monitor, Moon, Palette, Play, Plug, Plus, Settings, Sliders, Sun, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import { applyTheme, getStoredTheme, type ThemePreference } from '../theme';
+import { serializeArgs, tokenizeArgs } from '../utils/shellArgs';
 import type {
   MaskedHarnessConfig,
   McpServerConfig,
@@ -147,8 +148,10 @@ export function SettingsModal({
     return Object.keys(out).length > 0 ? out : undefined;
   };
 
-  const persistMcpScope = async (nextServers: Record<string, McpServerConfig>) => {
-    if (mcpScope === 'merged') return;
+  const persistMcpScope = async (
+    nextServers: Record<string, McpServerConfig>,
+  ): Promise<boolean> => {
+    if (mcpScope === 'merged') return false;
     setMcpSaving(true);
     setMcpError(null);
     try {
@@ -158,8 +161,10 @@ export function SettingsModal({
         mcpServers: nextServers,
       });
       setMcpData(updated);
+      return true;
     } catch (err) {
       setMcpError(err instanceof Error ? err.message : 'Failed to save MCP config');
+      return false;
     } finally {
       setMcpSaving(false);
     }
@@ -186,7 +191,7 @@ export function SettingsModal({
     setSrvName(name);
     setTransport(srv.transport);
     setCommand(srv.command ?? '');
-    setArgsText((srv.args ?? []).join(' '));
+    setArgsText(serializeArgs(srv.args));
     setEnvText(
       srv.env
         ? Object.entries(srv.env)
@@ -214,36 +219,38 @@ export function SettingsModal({
       return;
     }
 
+    const existing = currentServers[name];
+    const preservedEnabled = existing ? existing.enabled !== false : true;
+
     const server: McpServerConfig =
       transport === 'stdio'
         ? {
             transport: 'stdio',
             command: command.trim(),
-            args: argsText
-              .split(/\s+/)
-              .map((s) => s.trim())
-              .filter(Boolean),
+            args: tokenizeArgs(argsText),
             env: parseKeyValueLines(envText),
-            enabled: true,
+            enabled: preservedEnabled,
           }
         : {
             transport: 'http',
             url: url.trim(),
             headers: parseKeyValueLines(headersText),
-            enabled: true,
+            enabled: preservedEnabled,
           };
 
-    await persistMcpScope({
+    const ok = await persistMcpScope({
       ...currentServers,
       [name]: server,
     });
-    setSrvName('');
-    setCommand('');
-    setArgsText('');
-    setEnvText('');
-    setUrl('');
-    setHeadersText('');
-    setShowMcpForm(false);
+    if (ok) {
+      setSrvName('');
+      setCommand('');
+      setArgsText('');
+      setEnvText('');
+      setUrl('');
+      setHeadersText('');
+      setShowMcpForm(false);
+    }
   };
 
   const handleTestMcp = async (name: string, server: McpServerConfig) => {

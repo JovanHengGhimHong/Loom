@@ -6,6 +6,7 @@ import {
   FolderGit2,
   FolderOpen,
   GitBranch,
+  Home,
   MessageSquare,
   MoreHorizontal,
   Pencil,
@@ -21,6 +22,7 @@ interface LeftSidebarProps {
   threadsByProject: Record<string, Thread[]>;
   activeProjectId: string | null;
   activeThreadId: string | null;
+  onGoHome: () => void;
   onSelectThread: (projectId: string, threadId: string) => void;
   onOpenFolderPicker: () => void;
   onDeleteProject: (projectId: string) => Promise<void>;
@@ -72,6 +74,7 @@ export function LeftSidebar({
   threadsByProject,
   activeProjectId,
   activeThreadId,
+  onGoHome,
   onSelectThread,
   onOpenFolderPicker,
   onDeleteProject,
@@ -211,12 +214,23 @@ export function LeftSidebar({
 
   return (
     <>
-      <div className="sidebar-header">
+      <div className="sidebar-header" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <button
+          type="button"
+          className={`icon-btn ${activeThreadId === null ? 'active-toggle' : ''}`}
+          onClick={onGoHome}
+          title="Home"
+          aria-label="Home"
+          style={{ padding: '6px 8px', flexShrink: 0 }}
+        >
+          <Home size={15} />
+        </button>
+        <button
+          type="button"
           className="icon-btn primary"
           onClick={onOpenFolderPicker}
           title="Open Folder"
-          style={{ width: '100%', justifyContent: 'center', padding: '6px 10px' }}
+          style={{ flex: 1, justifyContent: 'center', padding: '6px 10px' }}
         >
           <FolderOpen size={14} />
           <span>Open Folder</span>

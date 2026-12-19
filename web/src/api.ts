@@ -126,8 +126,12 @@ export const api = {
     });
   },
 
-  deleteThread(threadId: string): Promise<{ ok: boolean }> {
-    return request(`/api/threads/${encodeURIComponent(threadId)}`, {
+  deleteThread(
+    threadId: string,
+    opts?: { onlyIfEmpty?: boolean },
+  ): Promise<{ ok: boolean; skipped?: boolean }> {
+    const query = opts?.onlyIfEmpty ? '?onlyIfEmpty=true' : '';
+    return request(`/api/threads/${encodeURIComponent(threadId)}${query}`, {
       method: 'DELETE',
     });
   },

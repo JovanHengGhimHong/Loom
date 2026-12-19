@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import { writeMergedMcpConfigFile } from '../mcp/config.js';
 import type { ChatStreamEvent, ContentBlock, PermissionMode } from '../types.js';
 import {
@@ -252,6 +253,13 @@ export function runClaude(options: ClaudeRunOptions): Promise<ClaudeRunResult> {
       if (finished) return;
       finished = true;
       clearRunController(threadId, controller);
+      if (mcpConfigPath) {
+        try {
+          fs.unlinkSync(mcpConfigPath);
+        } catch {
+          // Ignore temp MCP config cleanup errors
+        }
+      }
       resolve({
         content: fullText,
         blocks,

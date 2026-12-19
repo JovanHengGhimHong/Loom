@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureHarnessHomeDir, HARNESS_HOME_DIR } from '../config.js';
@@ -192,12 +191,13 @@ export function writeMergedMcpConfigFile(
     return null;
   }
 
-  const hash = crypto
-    .createHash('sha1')
-    .update(projectPath || 'global')
-    .digest('hex')
-    .slice(0, 10);
-  const outPath = path.join(os.tmpdir(), `agentic-harness-mcp-${hash}.json`);
-  fs.writeFileSync(outPath, JSON.stringify({ mcpServers: claudeServers }, null, 2), 'utf8');
+  ensureHarnessHomeDir();
+  const tmpDir = path.join(HARNESS_HOME_DIR, 'tmp');
+  fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
+  const outPath = path.join(tmpDir, `mcp-${crypto.randomUUID()}.json`);
+  fs.writeFileSync(outPath, JSON.stringify({ mcpServers: claudeServers }, null, 2), {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
   return outPath;
 }

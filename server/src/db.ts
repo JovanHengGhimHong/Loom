@@ -15,6 +15,7 @@ import type {
 
 const dbDir = ensureHarnessHomeDir();
 export const DB_PATH = path.join(dbDir, 'state.json');
+const LEGACY_SQLITE_PATH = path.join(dbDir, 'state.db');
 
 interface UsageLogEntry {
   id: string;
@@ -47,6 +48,11 @@ function emptyState(): StateStore {
 function loadState(): StateStore {
   ensureHarnessHomeDir();
   if (!fs.existsSync(DB_PATH)) {
+    if (fs.existsSync(LEGACY_SQLITE_PATH)) {
+      console.warn(
+        `[db] Legacy SQLite database detected at ${LEGACY_SQLITE_PATH} with no state.json; leaving state.db untouched.`
+      );
+    }
     return emptyState();
   }
   try {
@@ -60,6 +66,8 @@ function loadState(): StateStore {
             parentThreadId: t.parentThreadId ?? null,
             forkFromMessageId: t.forkFromMessageId ?? null,
             worktreePath: t.worktreePath ?? null,
+            ownsWorktree:
+              typeof t.ownsWorktree === 'boolean' ? t.ownsWorktree : Boolean(t.worktreePath),
             cliSessionId: t.cliSessionId ?? null,
             provider: t.provider === 'claude' ? 'claude' : 'agy',
             model: typeof t.model === 'string' && t.model.trim() ? t.model.trim() : null,
@@ -71,17 +79,57 @@ function loadState(): StateStore {
       usageLogs: Array.isArray(parsed.usageLogs) ? parsed.usageLogs : [],
     };
   } catch (err) {
-    console.warn(`[db] Failed to load state file at ${DB_PATH}, starting fresh:`, err);
+    const backupPath = `${DB_PATH}.corrupt.${Date.now()}`;
+    try {
+      fs.copyFileSync(DB_PATH, backupPath);
+      console.error(
+        `[db] Failed to parse state file at ${DB_PATH}; backed up unreadable file to ${backupPath}:`,
+        err
+      );
+    } catch (backupErr) {
+      console.error(
+        `[db] Failed to parse state file at ${DB_PATH} and could not create backup:`,
+        backupErr
+      );
+      throw err;
+    }
     return emptyState();
   }
 }
 
 let state: StateStore = loadState();
+let persistTimer: NodeJS.Timeout | null = null;
+let persistDirty = false;
+let writeChain: Promise<void> = Promise.resolve();
 
-function persistState(): void {
+async function writeStateAsync(serialized: string): Promise<void> {
+  ensureHarnessHomeDir();
+  const tmpPath = `${DB_PATH}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    await fs.promises.writeFile(tmpPath, serialized, 'utf8');
+    await fs.promises.rename(tmpPath, DB_PATH);
+  } catch {
+    try {
+      await fs.promises.unlink(tmpPath).catch(() => undefined);
+    } catch {
+      // ignore cleanup error
+    }
+    await fs.promises.writeFile(DB_PATH, serialized, 'utf8');
+  }
+}
+
+export function flushStateSync(): void {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (!persistDirty) {
+    return;
+  }
+  persistDirty = false;
   ensureHarnessHomeDir();
   const serialized = JSON.stringify(state, null, 2);
-  const tmpPath = `${DB_PATH}.${process.pid}.tmp`;
+  const tmpPath = `${DB_PATH}.${process.pid}.sync.tmp`;
   try {
     fs.writeFileSync(tmpPath, serialized, 'utf8');
     fs.renameSync(tmpPath, DB_PATH);
@@ -96,6 +144,34 @@ function persistState(): void {
     fs.writeFileSync(DB_PATH, serialized, 'utf8');
   }
 }
+
+function persistState(): void {
+  persistDirty = true;
+  if (persistTimer) {
+    return;
+  }
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    if (!persistDirty) return;
+    persistDirty = false;
+    const serialized = JSON.stringify(state, null, 2);
+    writeChain = writeChain
+      .then(() => writeStateAsync(serialized))
+      .catch((err) => {
+        console.error('[db] Failed to persist state asynchronously:', err);
+      });
+  }, 25);
+}
+
+process.once('beforeExit', () => flushStateSync());
+process.once('SIGINT', () => {
+  flushStateSync();
+  process.exit(0);
+});
+process.once('SIGTERM', () => {
+  flushStateSync();
+  process.exit(0);
+});
 
 export function listProjects(): Project[] {
   return [...state.projects].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -164,15 +240,19 @@ export function createThread(params: {
   parentThreadId?: string | null;
   forkFromMessageId?: string | null;
   worktreePath?: string | null;
+  ownsWorktree?: boolean;
   cliSessionId?: string | null;
 }): Thread {
   const now = new Date().toISOString();
+  const worktreePath = params.worktreePath ?? null;
   const thread: Thread = {
     id: crypto.randomUUID(),
     projectId: params.projectId,
     parentThreadId: params.parentThreadId ?? null,
     forkFromMessageId: params.forkFromMessageId ?? null,
-    worktreePath: params.worktreePath ?? null,
+    worktreePath,
+    ownsWorktree:
+      typeof params.ownsWorktree === 'boolean' ? params.ownsWorktree : Boolean(worktreePath),
     title: params.title?.trim() || 'New Chat',
     provider: params.provider === 'claude' ? 'claude' : 'agy',
     model: typeof params.model === 'string' && params.model.trim() ? params.model.trim() : null,
@@ -280,8 +360,24 @@ export function updateThreadWorktree(threadId: string, worktreePath: string | nu
   const thread = state.threads.find((t) => t.id === threadId);
   if (!thread) return;
   thread.worktreePath = worktreePath;
+  if (!worktreePath) {
+    thread.ownsWorktree = false;
+  }
   thread.updatedAt = new Date().toISOString();
   persistState();
+}
+
+export function isWorktreeReferencedByOtherThread(
+  worktreePath: string,
+  excludeThreadId: string
+): boolean {
+  const isWin = process.platform === 'win32';
+  const targetCmp = isWin ? path.resolve(worktreePath).toLowerCase() : path.resolve(worktreePath);
+  return state.threads.some((t) => {
+    if (t.id === excludeThreadId || !t.worktreePath) return false;
+    const cmp = isWin ? path.resolve(t.worktreePath).toLowerCase() : path.resolve(t.worktreePath);
+    return cmp === targetCmp;
+  });
 }
 
 export function touchThread(threadId: string): void {
@@ -357,11 +453,14 @@ export function forkThread(
 
   const copiedMessages = messages.slice(0, targetIndex + 1);
   const forkTitle = title?.trim() || `${parent.title} (fork)`;
+  const isNewWorktree = typeof worktreePath === 'string' && worktreePath.trim().length > 0;
+  const effectiveWorktreePath = isNewWorktree ? worktreePath : (parent.worktreePath ?? null);
   const child = createThread({
     projectId: parent.projectId,
     parentThreadId: parent.id,
     forkFromMessageId: fromMessageId,
-    worktreePath: worktreePath ?? null,
+    worktreePath: effectiveWorktreePath,
+    ownsWorktree: isNewWorktree,
     title: forkTitle,
     provider: parent.provider,
     model: parent.model ?? null,

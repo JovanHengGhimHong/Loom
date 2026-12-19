@@ -11,6 +11,7 @@ import {
   forkThread,
   getProjectById,
   getThreadById,
+  isWorktreeReferencedByOtherThread,
   listMessagesByThread,
   listThreadsByProject,
   logUsage,
@@ -30,6 +31,18 @@ import type { ContentBlock, ExecutionMode, PermissionMode, ProviderId } from '..
 import { broadcastToThread } from '../wsHub.js';
 
 export const threadsRouter = Router();
+
+const threadRunGeneration = new Map<string, number>();
+
+function bumpRunGeneration(threadId: string): number {
+  const next = (threadRunGeneration.get(threadId) ?? 0) + 1;
+  threadRunGeneration.set(threadId, next);
+  return next;
+}
+
+function isCurrentGeneration(threadId: string, gen: number): boolean {
+  return threadRunGeneration.get(threadId) === gen;
+}
 
 threadsRouter.get('/projects/:id/threads', (req, res) => {
   const project = getProjectById(req.params.id);
@@ -112,14 +125,26 @@ threadsRouter.patch('/threads/:id', (req, res) => {
 });
 
 threadsRouter.delete('/threads/:id', (req, res) => {
-  cancelThreadRun(req.params.id);
   const thread = getThreadById(req.params.id);
   if (!thread) {
     res.status(404).json({ error: 'Thread not found.' });
     return;
   }
 
-  if (thread.worktreePath) {
+  const onlyIfEmpty = req.query.onlyIfEmpty === 'true' || req.query.onlyIfEmpty === '1';
+  if (onlyIfEmpty && listMessagesByThread(thread.id).length > 0) {
+    res.json({ ok: true, skipped: true });
+    return;
+  }
+
+  bumpRunGeneration(req.params.id);
+  cancelThreadRun(req.params.id);
+
+  if (
+    thread.worktreePath &&
+    thread.ownsWorktree !== false &&
+    !isWorktreeReferencedByOtherThread(thread.worktreePath, thread.id)
+  ) {
     const project = getProjectById(thread.projectId);
     const repoCwd = project?.path ?? path.dirname(thread.worktreePath);
     try {
@@ -153,6 +178,7 @@ threadsRouter.post('/threads/:id/rewind', (req, res) => {
     return;
   }
 
+  bumpRunGeneration(req.params.id);
   cancelThreadRun(req.params.id);
   const result = rewindThread(req.params.id, messageId);
   if (!result) {
@@ -187,7 +213,7 @@ threadsRouter.post('/threads/:id/fork', (req, res) => {
     return;
   }
 
-  let worktreePath: string | null = null;
+  let worktreePath: string | undefined;
   if (useWorktree) {
     const project = getProjectById(parent.projectId);
     if (!project) {
@@ -195,9 +221,11 @@ threadsRouter.post('/threads/:id/fork', (req, res) => {
       return;
     }
 
+    const gitSourceCwd = parent.worktreePath ?? project.path;
+
     try {
       const check = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
-        cwd: project.path,
+        cwd: gitSourceCwd,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       }).trim();
@@ -217,7 +245,7 @@ threadsRouter.post('/threads/:id/fork', (req, res) => {
 
     try {
       execFileSync('git', ['worktree', 'add', '-b', `fork/${shortId}`, targetDir], {
-        cwd: project.path,
+        cwd: gitSourceCwd,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -326,7 +354,10 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
   const confirmApiFallback = body?.confirmApiFallback === true;
 
   const config = loadConfig(project.path);
-  const effectiveModel = requestedModel ?? thread.model ?? config.providers[provider]?.defaultModel;
+  const effectiveModel =
+    requestedModel ??
+    (provider === thread.provider ? thread.model : undefined) ??
+    config.providers[provider]?.defaultModel;
   const apiKey = resolveProviderApiKey(provider, config);
 
   if (mode === 'api') {
@@ -367,6 +398,8 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
   // Return immediately so the client can listen on /ws/chat?threadId=<id>
   res.status(201).json({ userMessage });
 
+  const runGen = bumpRunGeneration(thread.id);
+
   if (mode === 'api') {
     void runApiFallback({
       threadId: thread.id,
@@ -376,9 +409,11 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
       history: existingMessages,
       prompt: content,
       onEvent: (event) => {
+        if (!isCurrentGeneration(thread.id, runGen)) return;
         broadcastToThread(thread.id, event);
       },
     }).then((result) => {
+      if (!isCurrentGeneration(thread.id, runGen)) return;
       if (result.inputTokens > 0 || result.outputTokens > 0 || result.costUsd > 0) {
         logUsage({
           threadId: thread.id,
@@ -431,6 +466,7 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
           permissionMode,
           cliSessionId: effectiveSessionId,
           onEvent: (event) => {
+            if (!isCurrentGeneration(thread.id, runGen)) return;
             if (event.type === 'session' && event.cliSessionId) {
               updateThreadSession(thread.id, event.cliSessionId);
             }
@@ -446,6 +482,7 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
           permissionMode,
           cliSessionId: effectiveSessionId,
           onEvent: (event) => {
+            if (!isCurrentGeneration(thread.id, runGen)) return;
             if (event.type === 'session' && event.cliSessionId) {
               updateThreadSession(thread.id, event.cliSessionId);
             }
@@ -454,6 +491,7 @@ threadsRouter.post('/threads/:id/messages', (req, res) => {
         });
 
   void cliPromise.then((result) => {
+    if (!isCurrentGeneration(thread.id, runGen)) return;
     if (result.cliSessionId && result.cliSessionId !== thread.cliSessionId) {
       updateThreadSession(thread.id, result.cliSessionId);
     }

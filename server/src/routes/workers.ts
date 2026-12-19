@@ -31,8 +31,13 @@ workersRouter.post('/workers/task', (req, res) => {
     return;
   }
 
-  const worker = workerManager.runBackgroundTask({ label, command, cwd, threadId });
-  res.status(201).json(worker);
+  try {
+    const worker = workerManager.runBackgroundTask({ label, command, cwd, threadId });
+    res.status(201).json(worker);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to start background task';
+    res.status(400).json({ error: message });
+  }
 });
 
 workersRouter.post('/workers/subagent', (req, res) => {
@@ -51,8 +56,13 @@ workersRouter.post('/workers/subagent', (req, res) => {
     return;
   }
 
-  const worker = workerManager.spawnSubagent({ role, prompt, provider, cwd, threadId });
-  res.status(201).json(worker);
+  try {
+    const worker = workerManager.spawnSubagent({ role, prompt, provider, cwd, threadId });
+    res.status(201).json(worker);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to spawn sub-agent';
+    res.status(400).json({ error: message });
+  }
 });
 
 workersRouter.post('/workers/:id/cancel', (req, res) => {
