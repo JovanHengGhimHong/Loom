@@ -55,6 +55,8 @@ export function VoiceButton({
   const liveInFlightRef = useRef(false);
   const lastChunkCountRef = useRef(0);
   const sessionIdRef = useRef(0);
+  const startingRef = useRef(false);
+  const mountedRef = useRef(true);
   const toggleRef = useRef<() => void>(() => {});
 
   const clearLiveTimer = useCallback(() => {
@@ -97,15 +99,23 @@ export function VoiceButton({
   );
 
   const startRecording = useCallback(async () => {
-    if (transcribing) return;
+    if (transcribing || startingRef.current) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       reportError('Microphone recording is not supported in this browser.');
       return;
     }
 
+    startingRef.current = true;
     reportError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        return;
+      }
+      releaseStream();
       streamRef.current = stream;
       chunksRef.current = [];
 
@@ -211,8 +221,12 @@ export function VoiceButton({
     } catch (err) {
       clearLiveTimer();
       releaseStream();
-      reportError(err instanceof Error ? err.message : 'Microphone access denied.');
-      setRecording(false);
+      if (mountedRef.current) {
+        reportError(err instanceof Error ? err.message : 'Microphone access denied.');
+        setRecording(false);
+      }
+    } finally {
+      startingRef.current = false;
     }
   }, [clearLiveTimer, onFinalTranscript, onLiveTranscript, onRecordingStart, releaseStream, reportError, transcribing]);
 
@@ -231,6 +245,7 @@ export function VoiceButton({
 
   // Register Alt+V hotkey once; only stop recording on true component unmount
   useEffect(() => {
+    mountedRef.current = true;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && (e.key === 'v' || e.key === 'V')) {
         e.preventDefault();
@@ -239,6 +254,7 @@ export function VoiceButton({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
+      mountedRef.current = false;
       window.removeEventListener('keydown', onKeyDown);
       clearLiveTimer();
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {

@@ -89,7 +89,7 @@ function mergeConfig(base: HarnessConfig, override: Partial<HarnessConfig> | nul
       agy: mergeProvider(base.providers.agy, override.providers?.agy),
     },
     voice: {
-      engine: override.voice?.engine ?? base.voice?.engine ?? DEFAULT_VOICE_CONFIG.engine,
+      engine: 'local-whisper',
       whisperModel:
         override.voice?.whisperModel ??
         base.voice?.whisperModel ??
@@ -155,7 +155,7 @@ export function getMaskedConfig(projectPath?: string): MaskedHarnessConfig {
       agy: maskProvider('agy', config.providers.agy, config),
     },
     voice: {
-      engine: config.voice?.engine ?? DEFAULT_VOICE_CONFIG.engine,
+      engine: 'local-whisper',
       whisperModel: config.voice?.whisperModel ?? DEFAULT_VOICE_CONFIG.whisperModel,
       language: config.voice?.language ?? DEFAULT_VOICE_CONFIG.language,
     },
@@ -207,12 +207,7 @@ export function updateGlobalConfig(patch: ConfigUpdatePatch): MaskedHarnessConfi
   }
 
   const nextVoice: VoiceConfig = {
-    engine:
-      patch.voice?.engine === 'local-whisper' ||
-      patch.voice?.engine === 'web-speech' ||
-      patch.voice?.engine === 'gemini'
-        ? patch.voice.engine
-        : current.voice?.engine ?? DEFAULT_VOICE_CONFIG.engine,
+    engine: 'local-whisper',
     whisperModel:
       patch.voice?.whisperModel === 'tiny.en' ||
       patch.voice?.whisperModel === 'base.en' ||

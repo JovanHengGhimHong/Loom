@@ -1,9 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { HARNESS_HOME_DIR, ensureHarnessHomeDir } from '../config.js';
 
 export interface LocalSttResult {
   text: string;
@@ -50,14 +50,16 @@ class LocalSttWorkerManager {
     };
   }
 
-  private stopWorker(): void {
+  private stopWorker(reason = 'Local Whisper worker stopped.'): void {
+    this.failAll(new Error(reason));
     if (this.child) {
+      const oldChild = this.child;
+      this.child = null;
       try {
-        this.child.kill();
+        oldChild.kill();
       } catch {
         // ignore kill error
       }
-      this.child = null;
     }
     this.readyPromise = null;
     this.resolveReady = null;
@@ -73,7 +75,7 @@ class LocalSttWorkerManager {
     }
 
     if (this.child && this.activeModel !== targetModel) {
-      this.stopWorker();
+      this.stopWorker(`Switching Whisper model from ${this.activeModel} to ${targetModel}.`);
     }
 
     this.activeModel = targetModel;
@@ -191,9 +193,10 @@ class LocalSttWorkerManager {
     modelName = 'base.en',
     language = 'en-US'
   ): Promise<LocalSttResult> {
-    await this.ensureWorker(modelName);
-    if (!this.child || !this.child.stdin.writable) {
-      throw new Error('Local Whisper worker is not running.');
+    const targetModel = modelName.trim() || 'base.en';
+    await this.ensureWorker(targetModel);
+    if (!this.child || !this.child.stdin.writable || this.activeModel !== targetModel) {
+      throw new Error('Local Whisper worker restarted or switched models before transcription.');
     }
 
     const ext = mimeType.includes('ogg')
@@ -204,9 +207,14 @@ class LocalSttWorkerManager {
           ? '.m4a'
           : '.webm';
 
-    const tmpPath = path.join(os.tmpdir(), `harness-stt-${crypto.randomUUID()}${ext}`);
+    ensureHarnessHomeDir();
+    const privateTmpDir = path.join(HARNESS_HOME_DIR, 'tmp');
+    if (!fs.existsSync(privateTmpDir)) {
+      fs.mkdirSync(privateTmpDir, { recursive: true, mode: 0o700 });
+    }
+    const tmpPath = path.join(privateTmpDir, `harness-stt-${crypto.randomUUID()}${ext}`);
     const buffer = Buffer.from(audioBase64, 'base64');
-    fs.writeFileSync(tmpPath, buffer);
+    fs.writeFileSync(tmpPath, buffer, { mode: 0o600 });
 
     const jobId = crypto.randomUUID();
     try {

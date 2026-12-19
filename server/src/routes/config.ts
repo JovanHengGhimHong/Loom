@@ -59,6 +59,8 @@ configRouter.put('/config', (req, res) => {
   }
 });
 
+const ALLOWED_WHISPER_MODELS = new Set(['tiny.en', 'base.en', 'small.en']);
+
 configRouter.get('/voice/status', (_req, res) => {
   res.json(localSttManager.getStatus());
 });
@@ -80,10 +82,14 @@ configRouter.post('/voice/transcribe', async (req, res) => {
   }
 
   const config = loadConfig();
-  const whisperModel =
-    typeof body?.model === 'string' && body.model.trim()
-      ? body.model.trim()
-      : config.voice?.whisperModel ?? 'base.en';
+  const requestedModel = typeof body?.model === 'string' ? body.model.trim() : '';
+  if (requestedModel && !ALLOWED_WHISPER_MODELS.has(requestedModel)) {
+    res.status(400).json({
+      error: `Unsupported Whisper model "${requestedModel}". Allowed: tiny.en, base.en, small.en.`,
+    });
+    return;
+  }
+  const whisperModel = requestedModel || config.voice?.whisperModel || 'base.en';
 
   if (config.voice?.engine !== 'gemini') {
     try {
