@@ -31,7 +31,7 @@ export default function App() {
 
   const [selectedProvider, setSelectedProvider] = useState<ProviderName>('agy');
   const [selectedModel, setSelectedModel] = useState<string>('gemini-4-neon-medium');
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>('auto_decide');
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>('request_review');
 
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -84,12 +84,14 @@ export default function App() {
             setSelectedModel(
               firstNonArchived.model || defaultModelFor(firstNonArchived.provider),
             );
+            setPermissionMode(firstNonArchived.permissionMode ?? 'request_review');
           } else if (allThreads.length > 0) {
             const latest = [...allThreads].sort((a, b) =>
               b.updatedAt.localeCompare(a.updatedAt),
             )[0];
             setSelectedProvider(latest.provider);
             setSelectedModel(latest.model || defaultModelFor(latest.provider));
+            setPermissionMode('request_review');
           }
         }
       })
@@ -163,9 +165,13 @@ export default function App() {
   );
 
   const applyThreadModel = useCallback((thread: Thread | undefined | null) => {
-    if (!thread) return;
+    if (!thread) {
+      setPermissionMode('request_review');
+      return;
+    }
     setSelectedProvider(thread.provider);
     setSelectedModel(thread.model || defaultModelFor(thread.provider));
+    setPermissionMode(thread.permissionMode ?? 'request_review');
   }, []);
 
   const handleSelectProject = async (projectId: string) => {
@@ -182,6 +188,7 @@ export default function App() {
   const handleGoHome = () => {
     void cleanupEmptyThread(activeThreadId, null);
     setActiveThreadId(null);
+    setPermissionMode('request_review');
   };
 
   const handleSelectThread = (projectId: string, threadId: string) => {
@@ -200,8 +207,7 @@ export default function App() {
     });
     setActiveProjectId(created.id);
     const existingThreads = await loadThreadsForProject(created.id);
-    const nextThread =
-      existingThreads.find((t) => !t.archived) ?? existingThreads[0] ?? null;
+    const nextThread = existingThreads.find((t) => !t.archived) ?? existingThreads[0] ?? null;
     const nextId = nextThread?.id ?? null;
     void cleanupEmptyThread(activeThreadId, nextId);
     setActiveThreadId(nextId);
@@ -229,12 +235,14 @@ export default function App() {
     projectId: string,
     provider: ProviderName = selectedProvider,
     model: string = selectedModel,
+    nextPermissionMode: PermissionMode = 'request_review',
   ) => {
     const prevId = activeThreadId;
     const created = await api.createThread(projectId, {
       title: 'New Chat',
       provider,
       model,
+      permissionMode: nextPermissionMode,
     });
     setThreadsByProject((prev) => ({
       ...prev,
@@ -242,6 +250,7 @@ export default function App() {
     }));
     setActiveProjectId(projectId);
     setActiveThreadId(created.id);
+    setPermissionMode(created.permissionMode ?? nextPermissionMode);
     void cleanupEmptyThread(prevId, created.id);
     return created;
   };
@@ -258,8 +267,26 @@ export default function App() {
       (t) => t.id === activeThreadId,
     );
     if (current) return current;
-    return handleCreateThread(activeProjectId, provider, model);
+    return handleCreateThread(activeProjectId, provider, model, permissionMode);
   };
+
+  const handlePermissionModeChange = useCallback(
+    (nextMode: PermissionMode) => {
+      setPermissionMode(nextMode);
+      if (activeProjectId && activeThreadId) {
+        setThreadsByProject((prev) => ({
+          ...prev,
+          [activeProjectId]: (prev[activeProjectId] ?? []).map((t) =>
+            t.id === activeThreadId ? { ...t, permissionMode: nextMode } : t,
+          ),
+        }));
+        void api.updateThread(activeThreadId, { permissionMode: nextMode }).catch(() => {
+          // ignore persistence error; next send also persists permissionMode
+        });
+      }
+    },
+    [activeProjectId, activeThreadId],
+  );
 
   const handleComposerModelSelect = useCallback(
     (nextProvider: ProviderName, nextModel: string) => {
@@ -405,7 +432,7 @@ export default function App() {
             onProviderChange={setSelectedProvider}
             onModelChange={setSelectedModel}
             onModelSelect={handleComposerModelSelect}
-            onPermissionModeChange={setPermissionMode}
+            onPermissionModeChange={handlePermissionModeChange}
             onSelectProject={(id) => void handleSelectProject(id)}
             leftOpen={leftOpen}
             rightOpen={rightOpen}
