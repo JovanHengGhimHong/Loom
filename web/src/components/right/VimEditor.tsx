@@ -57,7 +57,7 @@ function getLanguageExtension(filePath: string): Extension[] {
     return [json()];
   }
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
-    return [markdown()];
+    return [markdown(), EditorView.lineWrapping];
   }
   if (lower.endsWith('.html') || lower.endsWith('.htm')) {
     return [html()];

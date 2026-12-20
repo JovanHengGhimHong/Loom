@@ -22,6 +22,7 @@ export default function App() {
   const [openFileRequest, setOpenFileRequest] = useState<{ path: string; nonce: number } | null>(
     null,
   );
+  const [fsRefreshNonce, setFsRefreshNonce] = useState(0);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
@@ -433,6 +434,7 @@ export default function App() {
                 void loadThreadsForProject(activeProjectId);
               }
             }}
+            onFilesChanged={() => setFsRefreshNonce((n) => n + 1)}
           />
         </div>
         <WorkersBar
@@ -458,6 +460,7 @@ export default function App() {
         <RightPanel
           projectPath={activeThread?.worktreePath || activeProject?.path || null}
           openFileRequest={openFileRequest}
+          fsRefreshNonce={fsRefreshNonce}
         />
       </section>
 

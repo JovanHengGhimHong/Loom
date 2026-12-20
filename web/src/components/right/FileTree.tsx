@@ -21,6 +21,7 @@ export interface FileTreeProps {
   projectPath: string | null;
   activeFilePath: string | null;
   onSelectFile: (relPath: string) => void;
+  refreshNonce?: number;
 }
 
 interface TreeNodeProps {
@@ -189,6 +190,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   projectPath,
   activeFilePath,
   onSelectFile,
+  refreshNonce = 0,
 }) => {
   const [rootNodes, setRootNodes] = useState<FsNode[]>([]);
   const [expandedDirs, setExpandedDirs] = useState<Record<string, FsNode[]>>({});
@@ -218,7 +220,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
 
   useEffect(() => {
     void loadRoot();
-  }, [loadRoot]);
+  }, [loadRoot, refreshNonce]);
 
   const handleToggleDir = useCallback(
     async (relPath: string) => {
