@@ -21,6 +21,7 @@ import { VimEditor } from './VimEditor';
 export interface RightPanelProps {
   projectPath: string | null;
   openFileRequest: { path: string; nonce: number } | null;
+  fsRefreshNonce?: number;
 }
 
 type TabKind = 'editor' | 'markdown' | 'pdf' | 'terminal';
@@ -70,7 +71,11 @@ function renderTabIcon(kind: TabKind) {
   }
 }
 
-export const RightPanel: React.FC<RightPanelProps> = ({ projectPath, openFileRequest }) => {
+export const RightPanel: React.FC<RightPanelProps> = ({
+  projectPath,
+  openFileRequest,
+  fsRefreshNonce,
+}) => {
   const [tabs, setTabs] = useState<RightTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [showFileTree, setShowFileTree] = useState<boolean>(true);
@@ -417,6 +422,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({ projectPath, openFileReq
               projectPath={projectPath}
               activeFilePath={activeTab?.filePath ?? null}
               onSelectFile={openFileTab}
+              refreshNonce={fsRefreshNonce}
             />
           </div>
         )}

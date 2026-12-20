@@ -76,6 +76,7 @@ interface ChatPaneProps {
   onNewChat?: () => void;
   onStreamingChange?: (threadId: string, isStreaming: boolean) => void;
   onThreadUpdated?: () => void;
+  onFilesChanged?: () => void;
 }
 
 interface StreamingState {
@@ -386,6 +387,7 @@ export function ChatPane({
   onNewChat,
   onStreamingChange,
   onThreadUpdated,
+  onFilesChanged,
 }: ChatPaneProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [streaming, setStreaming] = useState<StreamingState | null>(null);
@@ -595,6 +597,7 @@ export function ChatPane({
             },
           ],
         }));
+        onFilesChanged?.();
       } else if (event.type === 'quota_exhausted') {
         setStreaming(null);
         setQuotaWarning({
