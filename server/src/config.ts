@@ -7,6 +7,7 @@ import type {
   MaskedProviderConfig,
   ProviderConfig,
   ProviderId,
+  ThemePreference,
   VoiceConfig,
 } from './types.js';
 
@@ -21,17 +22,25 @@ const DEFAULT_VOICE_CONFIG: VoiceConfig = {
 };
 
 const DEFAULT_CONFIG: HarnessConfig = {
-  defaultProvider: 'claude',
+  defaultProvider: 'agy',
+  theme: 'dark',
   providers: {
     claude: {
-      defaultModel: 'claude-sonnet-4-20250514',
+      defaultModel: 'claude-sonnet-5-5-medium',
     },
     agy: {
-      defaultModel: 'gemini-2.5-pro',
+      defaultModel: 'gemini-4-neon-medium',
     },
   },
   voice: { ...DEFAULT_VOICE_CONFIG },
 };
+
+function normalizeTheme(val: unknown, fallback: ThemePreference = 'dark'): ThemePreference {
+  if (val === 'light' || val === 'dark' || val === 'system') {
+    return val;
+  }
+  return fallback;
+}
 
 export function ensureHarnessHomeDir(): string {
   if (!fs.existsSync(HARNESS_HOME_DIR)) {
@@ -73,6 +82,7 @@ function mergeConfig(base: HarnessConfig, override: Partial<HarnessConfig> | nul
   }
   return {
     defaultProvider: override.defaultProvider ?? base.defaultProvider,
+    theme: normalizeTheme(override.theme, base.theme ?? 'dark'),
     providers: {
       claude: mergeProvider(base.providers.claude, override.providers?.claude),
       agy: mergeProvider(base.providers.agy, override.providers?.agy),
@@ -89,6 +99,7 @@ export function loadConfig(projectPath?: string): HarnessConfig {
 
   let config: HarnessConfig = {
     defaultProvider: DEFAULT_CONFIG.defaultProvider,
+    theme: DEFAULT_CONFIG.theme,
     providers: {
       claude: { ...DEFAULT_CONFIG.providers.claude },
       agy: { ...DEFAULT_CONFIG.providers.agy },
@@ -133,6 +144,7 @@ export function getMaskedConfig(projectPath?: string): MaskedHarnessConfig {
   const config = loadConfig(projectPath);
   return {
     defaultProvider: config.defaultProvider,
+    theme: normalizeTheme(config.theme, 'dark'),
     providers: {
       claude: maskProvider('claude', config.providers.claude, config),
       agy: maskProvider('agy', config.providers.agy, config),
@@ -146,6 +158,7 @@ export function getMaskedConfig(projectPath?: string): MaskedHarnessConfig {
 
 export interface ConfigUpdatePatch {
   defaultProvider?: ProviderId;
+  theme?: ThemePreference;
   providers?: {
     claude?: Partial<ProviderConfig>;
     agy?: Partial<ProviderConfig>;
@@ -203,6 +216,7 @@ export function updateGlobalConfig(patch: ConfigUpdatePatch): MaskedHarnessConfi
       patch.defaultProvider === 'claude' || patch.defaultProvider === 'agy'
         ? patch.defaultProvider
         : current.defaultProvider,
+    theme: normalizeTheme(patch.theme, current.theme ?? 'dark'),
     providers: {
       claude: nextClaude,
       agy: nextAgy,

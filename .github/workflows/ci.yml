@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [preview, production]
+
+jobs:
+  typecheck-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install server dependencies
+        run: npm --prefix server ci
+      - name: Install web dependencies
+        run: npm --prefix web ci
+      - name: Typecheck shared
+        run: npx --prefix server tsc -p shared/tsconfig.json --noEmit
+      - name: Typecheck server
+        run: npx --prefix server tsc -p server/tsconfig.json --noEmit
+      - name: Typecheck web
+        run: npx --prefix web tsc -p web/tsconfig.json --noEmit
+      - name: Build web
+        run: npm --prefix web run build
+      - name: Setup uv for Python linting
+        uses: astral-sh/setup-uv@v5
+      - name: Python lint (ruff)
+        run: uvx ruff check .

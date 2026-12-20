@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   FileCode,
   FileText,
   FolderTree,
@@ -7,6 +9,7 @@ import {
   PanelLeftOpen,
   Plus,
   Terminal as TerminalIcon,
+  TerminalSquare,
   X,
 } from 'lucide-react';
 import { FileTree } from './FileTree';
@@ -71,10 +74,45 @@ export const RightPanel: React.FC<RightPanelProps> = ({ projectPath, openFileReq
   const [tabs, setTabs] = useState<RightTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [showFileTree, setShowFileTree] = useState<boolean>(true);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
 
+  const tabStripRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const terminalCounterRef = useRef(0);
   const lastHandledNonceRef = useRef<number | null>(null);
   const prevProjectPathRef = useRef<string | null>(projectPath);
+
+  const updateTabScrollState = useCallback(() => {
+    const el = tabStripRef.current;
+    if (!el) {
+      setCanScrollLeft(false);
+      setCanScrollRight(false);
+      return;
+    }
+    setCanScrollLeft(el.scrollLeft > 2);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  }, []);
+
+  useEffect(() => {
+    updateTabScrollState();
+  }, [tabs, updateTabScrollState]);
+
+  useEffect(() => {
+    const el = tabStripRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => updateTabScrollState());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [updateTabScrollState]);
+
+  useEffect(() => {
+    if (!activeTabId) return;
+    const el = tabRefs.current.get(activeTabId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    }
+  }, [activeTabId, tabs.length]);
 
   useEffect(() => {
     if (prevProjectPathRef.current !== projectPath) {
@@ -209,14 +247,40 @@ export const RightPanel: React.FC<RightPanelProps> = ({ projectPath, openFileReq
           {showFileTree ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
         </button>
 
-        {/* Scrollable tab strip */}
+        {/* Scrollable tab strip with overflow scroll buttons */}
+        {canScrollLeft && (
+          <button
+            type="button"
+            onClick={() => tabStripRef.current?.scrollBy({ left: -140, behavior: 'smooth' })}
+            title="Scroll tabs left"
+            aria-label="Scroll tabs left"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '4px 3px',
+              borderRadius: 4,
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--text-muted, #8b949e)',
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <ChevronLeft size={14} />
+          </button>
+        )}
         <div
+          ref={tabStripRef}
+          className="rp-tab-strip"
+          onScroll={updateTabScrollState}
           style={{
             display: 'flex',
             alignItems: 'center',
             flex: 1,
             minWidth: 0,
             overflowX: 'auto',
+            scrollbarWidth: 'none',
             gap: 2,
             height: '100%',
           }}
@@ -226,6 +290,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({ projectPath, openFileReq
             return (
               <div
                 key={tab.id}
+                ref={(el) => {
+                  if (el) {
+                    tabRefs.current.set(tab.id, el);
+                  } else {
+                    tabRefs.current.delete(tab.id);
+                  }
+                }}
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveTabId(tab.id)}
@@ -293,35 +364,55 @@ export const RightPanel: React.FC<RightPanelProps> = ({ projectPath, openFileReq
             );
           })}
         </div>
+        {canScrollRight && (
+          <button
+            type="button"
+            onClick={() => tabStripRef.current?.scrollBy({ left: 140, behavior: 'smooth' })}
+            title="Scroll tabs right"
+            aria-label="Scroll tabs right"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '4px 3px',
+              borderRadius: 4,
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--text-muted, #8b949e)',
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <ChevronRight size={14} />
+          </button>
+        )}
 
         <button
           type="button"
           onClick={openTerminalTab}
-          title="Open new terminal tab"
+          title="New Terminal"
+          aria-label="New Terminal"
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: 4,
-            padding: '4px 8px',
+            justifyContent: 'center',
+            padding: '5px 7px',
             borderRadius: 5,
             border: '1px solid var(--border, #30363d)',
             background: 'var(--bg-panel, #0d1117)',
             color: 'var(--text, #e6edf3)',
-            fontSize: 11,
-            fontWeight: 600,
             cursor: 'pointer',
             flexShrink: 0,
           }}
         >
-          <Plus size={12} />
-          Terminal
+          <TerminalSquare size={15} />
         </button>
       </div>
 
       {/* Main body: collapsible FileTree strip + active tab content */}
       <div style={{ display: 'flex', flex: 1, minHeight: 0, minWidth: 0 }}>
         {showFileTree && (
-          <div style={{ width: 220, minWidth: 160, maxWidth: 280, height: '100%', flexShrink: 0 }}>
+          <div style={{ width: 185, minWidth: 150, maxWidth: 240, height: '100%', flexShrink: 0 }}>
             <FileTree
               projectPath={projectPath}
               activeFilePath={activeTab?.filePath ?? null}

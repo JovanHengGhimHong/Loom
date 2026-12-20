@@ -2,6 +2,10 @@ export type ProviderId = 'claude' | 'agy';
 
 export type ExecutionMode = 'cli' | 'api';
 
+export type PermissionMode = 'request_review' | 'auto_decide' | 'turbo';
+
+export type ThemePreference = 'dark' | 'light' | 'system';
+
 export interface Project {
   id: string;
   name: string;
@@ -14,9 +18,15 @@ export interface Thread {
   projectId: string;
   parentThreadId: string | null;
   forkFromMessageId: string | null;
+  worktreePath?: string | null;
+  ownsWorktree?: boolean;
   title: string;
   provider: ProviderId;
+  model?: string | null;
+  permissionMode?: PermissionMode;
   cliSessionId: string | null;
+  pinned?: boolean;
+  archived?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -36,6 +46,29 @@ export interface Message {
   createdAt: string;
 }
 
+export type WorkerKind = 'task' | 'subagent';
+
+export type WorkerStatus = 'running' | 'done' | 'failed' | 'cancelled';
+
+export interface WorkerRecord {
+  id: string;
+  kind: WorkerKind;
+  label: string;
+  role?: string;
+  command?: string;
+  prompt?: string;
+  provider?: ProviderId;
+  cwd: string;
+  threadId?: string | null;
+  status: WorkerStatus;
+  logs: string[];
+  summary?: string;
+  exitCode?: number | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt?: string | null;
+}
+
 export type ChatStreamEvent =
   | { type: 'text_delta'; text: string }
   | { type: 'thinking_delta'; text: string }
@@ -44,6 +77,7 @@ export type ChatStreamEvent =
   | { type: 'session'; cliSessionId: string }
   | { type: 'usage'; inputTokens?: number; outputTokens?: number; costUsd?: number }
   | { type: 'quota_exhausted'; provider: ProviderId; reason: string; hasApiKey: boolean }
+  | { type: 'worker_done'; workerId: string; role: string; status: WorkerStatus; summary: string }
   | { type: 'done'; message: Message }
   | { type: 'error'; message: string };
 
@@ -67,6 +101,7 @@ export interface ProviderConfig {
 
 export interface HarnessConfig {
   defaultProvider: ProviderId;
+  theme?: ThemePreference;
   providers: {
     claude: ProviderConfig;
     agy: ProviderConfig;
@@ -84,6 +119,7 @@ export interface MaskedProviderConfig {
 
 export interface MaskedHarnessConfig {
   defaultProvider: ProviderId;
+  theme: ThemePreference;
   providers: {
     claude: MaskedProviderConfig;
     agy: MaskedProviderConfig;
@@ -91,9 +127,16 @@ export interface MaskedHarnessConfig {
   voice: VoiceConfig;
 }
 
+export interface UsageLimitItem {
+  label: string;
+  remainingPercent: number;
+  resetsAt?: string;
+}
+
 export interface UsageProbeResult {
   provider: ProviderId;
   ok: boolean;
+  limits?: UsageLimitItem[];
   parsed?: unknown;
   rawOutput: string;
   error?: string;
@@ -113,4 +156,22 @@ export interface ApiUsageSummary {
       runs: number;
     }
   >;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+}
+
+export interface ModelCatalog {
+  agy: ModelOption[];
+  claude: ModelOption[];
+}
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  scope: 'project' | 'global';
+  path: string;
+  source: string;
 }

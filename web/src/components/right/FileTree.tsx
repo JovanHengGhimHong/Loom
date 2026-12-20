@@ -115,8 +115,11 @@ const TreeNodeRow: React.FC<TreeNodeProps> = ({
         )}
         <span
           style={{
+            flex: 1,
+            minWidth: 0,
             overflow: 'hidden',
             textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
             color: isActive ? 'var(--text, #e6edf3)' : 'inherit',
           }}
         >

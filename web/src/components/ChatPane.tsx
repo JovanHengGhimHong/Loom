@@ -1,17 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  Activity,
   AlertTriangle,
   Brain,
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   FileCode2,
+  FolderGit2,
+  FolderOpen,
+  FolderPlus,
   GitBranch,
   KeyRound,
+  PanelLeft,
+  PanelRight,
+  RotateCcw,
   Send,
-  Settings,
   Square,
   Terminal,
 } from 'lucide-react';
@@ -21,19 +34,47 @@ import type {
   ContentBlock,
   ExecutionMode,
   Message,
+  ModelCatalog,
+  PermissionMode,
   Project,
   ProviderName,
+  SkillInfo,
   Thread,
 } from '../types';
-import { SettingsModal } from './SettingsModal';
-import { UsageModal } from './UsageModal';
+import { BtwModal } from './BtwModal';
+import { FALLBACK_MODELS, ModelSelector } from './ModelSelector';
+import { PermissionSelector } from './PermissionSelector';
+import {
+  getFilteredSlashItems,
+  SlashCommandMenu,
+  type SlashMenuItem,
+} from './SlashCommandMenu';
 import { VoiceButton } from './VoiceButton';
 
 interface ChatPaneProps {
   project: Project | null;
+  projects: Project[];
   thread: Thread | null;
+  selectedProvider: ProviderName;
+  selectedModel: string;
+  permissionMode: PermissionMode;
+  onProviderChange: (provider: ProviderName) => void;
+  onModelChange: (model: string) => void;
+  onModelSelect?: (provider: ProviderName, model: string) => void;
+  onPermissionModeChange: (mode: PermissionMode) => void;
+  onSelectProject: (projectId: string) => void;
+  leftOpen: boolean;
+  rightOpen: boolean;
+  onToggleLeft: () => void;
+  onToggleRight: () => void;
+  onOpenFolderPicker: () => void;
+  onEnsureThread: (provider: ProviderName, model?: string) => Promise<Thread | null>;
   onForkCreated: (forkedThread: Thread) => void;
   onOpenFile: (path: string) => void;
+  onOpenUsage?: () => void;
+  onOpenSettings?: (tab?: 'general' | 'appearance' | 'voice' | 'mcp') => void;
+  onNewChat?: () => void;
+  onStreamingChange?: (threadId: string, isStreaming: boolean) => void;
   onThreadUpdated?: () => void;
 }
 
@@ -42,6 +83,7 @@ interface StreamingState {
 }
 
 interface QuotaWarningState {
+  fallbackReason: 'exhausted' | 'manual';
   provider: ProviderName;
   reason: string;
   hasApiKey: boolean;
@@ -201,9 +243,59 @@ function ToolCallCard({
   );
 }
 
+function resolveLocalFileHref(href: string | undefined, projectPath: string | null): string | null {
+  if (!href) return null;
+  const trimmed = href.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('mailto:') ||
+    trimmed.startsWith('#')
+  ) {
+    return null;
+  }
+
+  let decoded = trimmed;
+  try {
+    decoded = decodeURIComponent(trimmed);
+  } catch {
+    // keep raw if malformed URI encoding
+  }
+
+  // Strip line/heading anchor (#L10-L20, etc.)
+  const hashIdx = decoded.indexOf('#');
+  if (hashIdx !== -1) {
+    decoded = decoded.slice(0, hashIdx);
+  }
+
+  if (decoded.startsWith('file:///')) {
+    decoded = decoded.slice('file:///'.length);
+    // If POSIX path had an extra leading slash or Windows drive, normalize
+    if (!/^[a-zA-Z]:/.test(decoded) && !decoded.startsWith('/')) {
+      decoded = `/${decoded}`;
+    }
+  } else if (decoded.startsWith('file://')) {
+    decoded = decoded.slice('file://'.length);
+  }
+
+  const normalized = decoded.replace(/\\/g, '/');
+  if (!normalized) return null;
+
+  if (projectPath) {
+    const normRoot = projectPath.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (normalized.toLowerCase().startsWith(`${normRoot.toLowerCase()}/`)) {
+      return normalized.slice(normRoot.length + 1);
+    }
+  }
+
+  return normalized;
+}
+
 function renderBlocks(
   blocks: ContentBlock[],
   onOpenFile: (path: string) => void,
+  projectPath: string | null,
 ) {
   const resultsById = new Map<string, Extract<ContentBlock, { type: 'tool_result' }>>();
   for (const b of blocks) {
@@ -211,6 +303,29 @@ function renderBlocks(
       resultsById.set(b.toolUseId, b);
     }
   }
+
+  const mdComponents = {
+    a: ({ href, children, ...rest }: ComponentPropsWithoutRef<'a'>) => {
+      const localPath = resolveLocalFileHref(href, projectPath);
+      if (localPath) {
+        return (
+          <button
+            type="button"
+            className="md-file-link"
+            title={`Open ${localPath}`}
+            onClick={() => onOpenFile(localPath)}
+          >
+            {children}
+          </button>
+        );
+      }
+      return (
+        <a href={href} target="_blank" rel="noreferrer" {...rest}>
+          {children}
+        </a>
+      );
+    },
+  };
 
   return blocks.map((block, idx) => {
     if (block.type === 'thinking') {
@@ -234,7 +349,13 @@ function renderBlocks(
     }
     return (
       <div key={idx} className="msg-markdown">
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{block.text}</ReactMarkdown>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          urlTransform={(url) => url}
+          components={mdComponents}
+        >
+          {block.text}
+        </ReactMarkdown>
       </div>
     );
   });
@@ -242,9 +363,28 @@ function renderBlocks(
 
 export function ChatPane({
   project,
+  projects,
   thread,
+  selectedProvider,
+  selectedModel,
+  permissionMode,
+  onProviderChange,
+  onModelChange,
+  onModelSelect,
+  onPermissionModeChange,
+  onSelectProject,
+  leftOpen,
+  rightOpen,
+  onToggleLeft,
+  onToggleRight,
+  onOpenFolderPicker,
+  onEnsureThread,
   onForkCreated,
   onOpenFile,
+  onOpenUsage,
+  onOpenSettings,
+  onNewChat,
+  onStreamingChange,
   onThreadUpdated,
 }: ChatPaneProps) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -252,26 +392,114 @@ export function ChatPane({
   const [prompt, setPrompt] = useState('');
   const [interimVoice, setInterimVoice] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [forkingId, setForkingId] = useState<string | null>(null);
+  const [forkingMode, setForkingMode] = useState<{ messageId: string; useWorktree: boolean } | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [rewindingId, setRewindingId] = useState<string | null>(null);
+  const [pendingRewindMsg, setPendingRewindMsg] = useState<Message | null>(null);
+  const [msgContextMenu, setMsgContextMenu] = useState<{
+    message: Message;
+    x: number;
+    y: number;
+  } | null>(null);
 
-  const [selectedProvider, setSelectedProvider] = useState<ProviderName>(
-    thread?.provider ?? 'claude',
-  );
+  const [modelCatalog, setModelCatalog] = useState<ModelCatalog>(FALLBACK_MODELS);
+  const [skills, setSkills] = useState<SkillInfo[]>([]);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [btwQuestion, setBtwQuestion] = useState<string | null>(null);
   const [executionMode, setExecutionMode] = useState<ExecutionMode>('cli');
   const [quotaWarning, setQuotaWarning] = useState<QuotaWarningState | null>(null);
-  const [showUsageModal, setShowUsageModal] = useState(false);
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [folderMenuOpen, setFolderMenuOpen] = useState(false);
 
   const lastSentPromptRef = useRef<string>('');
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const folderMenuRef = useRef<HTMLDivElement | null>(null);
+  const msgMenuRef = useRef<HTMLDivElement | null>(null);
+  const wsStateRef = useRef<{
+    threadId: string | null;
+    ws: WebSocket | null;
+    ready: Promise<void> | null;
+  }>({ threadId: null, ws: null, ready: null });
+
+  useEffect(() => {
+    if (thread?.id) {
+      onStreamingChange?.(thread.id, Boolean(streaming));
+    }
+  }, [onStreamingChange, streaming, thread?.id]);
+
+  useEffect(() => {
+    if (!pendingRewindMsg) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingRewindMsg(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingRewindMsg]);
+
+  useEffect(() => {
+    if (!msgContextMenu) return;
+    const onMouseDown = (e: globalThis.MouseEvent) => {
+      if (msgMenuRef.current && !msgMenuRef.current.contains(e.target as Node)) {
+        setMsgContextMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMsgContextMenu(null);
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [msgContextMenu]);
+
+  useEffect(() => {
+    if (!folderMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (folderMenuRef.current && !folderMenuRef.current.contains(e.target as Node)) {
+        setFolderMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFolderMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [folderMenuOpen]);
+
+  useEffect(() => {
+    api
+      .getModels()
+      .then((catalog) => {
+        if (catalog && Array.isArray(catalog.agy) && Array.isArray(catalog.claude)) {
+          setModelCatalog(catalog);
+        }
+      })
+      .catch(() => {
+        // keep built-in fallback catalog
+      });
+  }, []);
+
+  useEffect(() => {
+    api
+      .listSkills(project?.path ?? null)
+      .then((list) => setSkills(list))
+      .catch(() => setSkills([]));
+  }, [project?.path]);
 
   useEffect(() => {
     if (thread) {
-      setSelectedProvider(thread.provider);
       setExecutionMode('cli');
       setQuotaWarning(null);
     }
-  }, [thread?.id, thread?.provider]);
+  }, [thread?.id]);
 
   useEffect(() => {
     if (!thread) {
@@ -296,6 +524,26 @@ export function ChatPane({
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${proto}//${window.location.host}/ws/chat?threadId=${encodeURIComponent(thread.id)}`;
     const ws = new WebSocket(wsUrl);
+    const ready = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 1500);
+      ws.addEventListener(
+        'open',
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+      ws.addEventListener(
+        'error',
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+    });
+    wsStateRef.current = { threadId: thread.id, ws, ready };
 
     ws.onmessage = (evt) => {
       if (cancelled) return;
@@ -350,6 +598,7 @@ export function ChatPane({
       } else if (event.type === 'quota_exhausted') {
         setStreaming(null);
         setQuotaWarning({
+          fallbackReason: 'exhausted',
           provider: event.provider,
           reason: event.reason,
           hasApiKey: event.hasApiKey,
@@ -383,9 +632,30 @@ export function ChatPane({
 
   const sendWithMode = useCallback(
     async (text: string, mode: ExecutionMode, confirmApiFallback: boolean) => {
-      if (!thread) return;
       const trimmed = text.trim();
       if (!trimmed || streaming) return;
+
+      if (!project) {
+        onOpenFolderPicker();
+        return;
+      }
+
+      const targetThread = thread ?? (await onEnsureThread(selectedProvider, selectedModel));
+      if (!targetThread) return;
+
+      // Ensure WS subscription is open before POSTing so early stream events are not dropped
+      if (
+        wsStateRef.current.threadId !== targetThread.id ||
+        wsStateRef.current.ws?.readyState !== WebSocket.OPEN
+      ) {
+        await new Promise<void>((r) => setTimeout(r, 20));
+        if (
+          wsStateRef.current.threadId === targetThread.id &&
+          wsStateRef.current.ready
+        ) {
+          await wsStateRef.current.ready;
+        }
+      }
 
       setError(null);
       setQuotaWarning(null);
@@ -396,9 +666,11 @@ export function ChatPane({
       setStreaming({ blocks: [] });
 
       try {
-        const { userMessage } = await api.sendMessage(thread.id, {
+        const { userMessage } = await api.sendMessage(targetThread.id, {
           content: trimmed,
           provider: selectedProvider,
+          model: selectedModel,
+          permissionMode,
           mode,
           confirmApiFallback,
         });
@@ -411,10 +683,118 @@ export function ChatPane({
         setError(err instanceof Error ? err.message : 'Failed to send message');
       }
     },
-    [prompt, selectedProvider, streaming, thread],
+    [
+      onEnsureThread,
+      onOpenFolderPicker,
+      permissionMode,
+      project,
+      prompt,
+      selectedModel,
+      selectedProvider,
+      streaming,
+      thread,
+    ],
   );
 
+  const slashMatch = prompt.startsWith('/') && !prompt.includes(' ') && !prompt.includes('\n');
+  const slashQuery = slashMatch ? prompt.slice(1) : '';
+  const slashItems = slashMatch && !slashDismissed ? getFilteredSlashItems(slashQuery, skills) : [];
+
+  useEffect(() => {
+    setSlashIndex(0);
+    setSlashDismissed(false);
+  }, [prompt]);
+
+  const executeSlashCommand = async (raw: string): Promise<boolean> => {
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('/')) return false;
+
+    const spaceIdx = trimmed.indexOf(' ');
+    const cmdName = (spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx)).toLowerCase();
+    const arg = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1).trim();
+
+    if (cmdName === 'btw') {
+      if (!project) {
+        onOpenFolderPicker();
+        return true;
+      }
+      setPrompt('');
+      setBtwQuestion(arg);
+      return true;
+    }
+
+    if (cmdName === 'clear') {
+      setPrompt('');
+      onNewChat?.();
+      return true;
+    }
+
+    if (cmdName === 'usage') {
+      setPrompt('');
+      onOpenUsage?.();
+      return true;
+    }
+
+    if (cmdName === 'mcp') {
+      setPrompt('');
+      onOpenSettings?.('mcp');
+      return true;
+    }
+
+    if (cmdName === 'fork' || cmdName === 'worktree') {
+      if (!thread || messages.length === 0) {
+        setError('Send at least one message before forking this thread.');
+        return true;
+      }
+      const lastMsg = messages[messages.length - 1];
+      setPrompt('');
+      try {
+        const forked = await api.forkThread(thread.id, {
+          fromMessageId: lastMsg.id,
+          title: arg || undefined,
+          useWorktree: cmdName === 'worktree',
+        });
+        onForkCreated(forked);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to fork thread');
+      }
+      return true;
+    }
+
+    const matchedSkill = skills.find((s) => s.name.toLowerCase() === cmdName);
+    if (matchedSkill) {
+      const skillPrompt = arg
+        ? `Use the skill "${matchedSkill.name}" defined at ${matchedSkill.path} to handle this request:\n\n${arg}`
+        : `Use the skill "${matchedSkill.name}" defined at ${matchedSkill.path} to handle this request.`;
+      void sendWithMode(skillPrompt, executionMode, executionMode === 'api');
+      setPrompt('');
+      return true;
+    }
+
+    return false;
+  };
+
+  const handleSelectSlashItem = (item: SlashMenuItem) => {
+    if (item.kind === 'command') {
+      if (!item.command.takesArg) {
+        void executeSlashCommand(`/${item.command.name}`);
+      } else {
+        setPrompt(`/${item.command.name} `);
+      }
+    } else {
+      setPrompt(`/${item.skill.name} `);
+    }
+  };
+
   const handleSend = () => {
+    if (prompt.trim().startsWith('/')) {
+      void executeSlashCommand(prompt).then((handled) => {
+        if (!handled) {
+          void sendWithMode(prompt, executionMode, executionMode === 'api');
+        }
+      });
+      return;
+    }
     void sendWithMode(prompt, executionMode, executionMode === 'api');
   };
 
@@ -443,29 +823,42 @@ export function ChatPane({
     }
   };
 
-  const handleFork = async (messageId: string) => {
+  const handleFork = async (messageId: string, useWorktree = false) => {
     if (!thread) return;
-    setForkingId(messageId);
+    setForkingMode({ messageId, useWorktree });
     setError(null);
     try {
-      const forked = await api.forkThread(thread.id, { fromMessageId: messageId });
+      const forked = await api.forkThread(thread.id, { fromMessageId: messageId, useWorktree });
       onForkCreated(forked);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fork thread');
     } finally {
-      setForkingId(null);
+      setForkingMode(null);
     }
   };
 
-  const handleVoiceFinal = useCallback((text: string) => {
-    setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
-  }, []);
+  const handleSelectModel = (nextProvider: ProviderName, nextModel: string) => {
+    if (onModelSelect) {
+      onModelSelect(nextProvider, nextModel);
+    } else {
+      onProviderChange(nextProvider);
+      onModelChange(nextModel);
+    }
+  };
 
   const headerBar = (
     <div className="chat-header">
       <div className="chat-header-left">
+        <button
+          type="button"
+          className={`icon-btn ${leftOpen ? 'active-toggle' : ''}`}
+          onClick={onToggleLeft}
+          title="Toggle Left Sidebar (Ctrl+B)"
+        >
+          <PanelLeft size={15} />
+        </button>
         <span className="chat-thread-title">
-          {thread ? thread.title || 'Untitled Chat' : 'Agentic Harness'}
+          {thread ? thread.title || 'Untitled Chat' : project ? project.name : 'Agentic Harness'}
         </span>
         {thread?.parentThreadId && (
           <span className="chat-fork-pill">
@@ -473,235 +866,534 @@ export function ChatPane({
             <span>Forked</span>
           </span>
         )}
+        {thread?.worktreePath && (
+          <span
+            className="chat-fork-pill"
+            title={thread.worktreePath}
+            style={{ marginLeft: 4 }}
+          >
+            <FolderGit2 size={11} />
+            <span>Worktree</span>
+          </span>
+        )}
       </div>
 
       <div className="chat-header-right">
-        <select
-          className="header-select"
-          value={selectedProvider}
-          onChange={(e) => setSelectedProvider(e.target.value as ProviderName)}
-          title="Select active provider"
-        >
-          <option value="claude">Claude</option>
-          <option value="agy">Antigravity</option>
-        </select>
-
         <button
           type="button"
-          className={`mode-badge ${executionMode === 'api' ? 'api' : 'cli'}`}
-          onClick={() => {
-            if (executionMode === 'cli') {
-              setQuotaWarning({
-                provider: selectedProvider,
-                reason: 'Manual switch requested.',
-                hasApiKey: true,
-              });
-            } else {
-              setExecutionMode('cli');
-              setQuotaWarning(null);
-            }
-          }}
-          title={
-            executionMode === 'cli'
-              ? 'Using CLI Subscription (click to switch to API Key)'
-              : 'Using API Key fallback (click to switch back to CLI Subscription)'
-          }
+          className={`icon-btn ${rightOpen ? 'active-toggle' : ''}`}
+          onClick={onToggleRight}
+          title="Toggle Right Panel (Ctrl+Shift+B)"
         >
-          <span className={`provider-dot ${streaming ? 'streaming' : ''}`} />
-          <span>{executionMode === 'cli' ? 'CLI Subscription' : 'API Key'}</span>
-        </button>
-
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={() => setShowUsageModal(true)}
-          title="Subscription & API Usage"
-        >
-          <Activity size={14} />
-          <span>Usage</span>
-        </button>
-
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={() => setShowSettingsModal(true)}
-          title="Settings"
-        >
-          <Settings size={14} />
+          <PanelRight size={15} />
         </button>
       </div>
     </div>
   );
 
+  const composerElement = (
+    <div className="chat-composer-inner" style={{ position: 'relative' }}>
+      {slashItems.length > 0 && (
+        <SlashCommandMenu
+          items={slashItems}
+          activeIndex={slashIndex}
+          onHoverIndex={setSlashIndex}
+          onSelect={handleSelectSlashItem}
+        />
+      )}
+      {quotaWarning && (
+        <div
+          className={`quota-warning-banner ${quotaWarning.fallbackReason === 'manual' ? 'neutral' : ''}`}
+        >
+          <div className="quota-warning-text">
+            {quotaWarning.fallbackReason === 'manual' ? (
+              <KeyRound size={15} style={{ flexShrink: 0, color: 'var(--accent)' }} />
+            ) : (
+              <AlertTriangle size={15} style={{ flexShrink: 0, color: 'var(--warning)' }} />
+            )}
+            <div>
+              {quotaWarning.fallbackReason === 'manual' ? (
+                <>
+                  <strong>Switch to API Key mode?</strong> Requests will be billed to your configured
+                  API key.
+                </>
+              ) : (
+                <>
+                  <strong>
+                    Subscription quota exhausted for <code>{quotaWarning.provider}</code>.
+                  </strong>{' '}
+                  Confirm before spending API credits.
+                </>
+              )}
+              {quotaWarning.reason && (
+                <div className="quota-warning-reason">{quotaWarning.reason}</div>
+              )}
+            </div>
+          </div>
+          <div className="quota-warning-actions">
+            <button
+              type="button"
+              className="btn primary"
+              onClick={handleConfirmApiFallback}
+              disabled={!quotaWarning.hasApiKey}
+              title={
+                quotaWarning.hasApiKey
+                  ? 'Confirm and switch to API key'
+                  : 'Configure an API key in Settings first'
+              }
+            >
+              <KeyRound size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+              {quotaWarning.fallbackReason === 'manual' ? 'Switch to API Key' : 'Send via API Key'}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={handleDismissQuotaWarning}
+            >
+              {quotaWarning.fallbackReason === 'manual' ? 'Cancel' : 'Dismiss / Back to CLI'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error && <div className="composer-error">{error}</div>}
+
+      {interimVoice && (
+        <div className="voice-interim-bar">
+          Dictating: <span>{interimVoice}</span>
+        </div>
+      )}
+
+      <div className="composer-box">
+        <textarea
+          className="composer-textarea"
+          placeholder={
+            project
+              ? `Message ${selectedProvider === 'claude' ? 'Claude' : 'Antigravity'} in ${project.name}...`
+              : 'Choose a folder or type a prompt to get started...'
+          }
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if (slashItems.length > 0) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setSlashIndex((i) => (i + 1) % slashItems.length);
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setSlashIndex((i) => (i - 1 + slashItems.length) % slashItems.length);
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setSlashDismissed(true);
+                return;
+              }
+              if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                e.preventDefault();
+                const picked = slashItems[slashIndex];
+                if (picked) handleSelectSlashItem(picked);
+                return;
+              }
+            }
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              handleSend();
+            }
+          }}
+        />
+        <div className="composer-footer">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'wrap' }}>
+            <VoiceButton
+              onFinalTranscript={(text) =>
+                setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))
+              }
+              onInterimTranscript={setInterimVoice}
+            />
+
+            <div ref={folderMenuRef} className="folder-switcher">
+              <button
+                type="button"
+                className="folder-pill"
+                onClick={() => {
+                  if (projects.length === 0) {
+                    onOpenFolderPicker();
+                  } else {
+                    setFolderMenuOpen((v) => !v);
+                  }
+                }}
+                title={project ? project.path : 'Select working folder'}
+              >
+                <FolderOpen size={12} />
+                <span>{project ? project.name : 'Select folder...'}</span>
+              </button>
+
+              {folderMenuOpen && (
+                <div className="folder-switcher-popover">
+                  <div className="model-section-hdr">Open Folders</div>
+                  {projects.map((p) => {
+                    const isActive = p.id === project?.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`folder-switcher-item ${isActive ? 'active' : ''}`}
+                        onClick={() => {
+                          onSelectProject(p.id);
+                          setFolderMenuOpen(false);
+                        }}
+                        title={p.path}
+                      >
+                        <FolderOpen size={13} style={{ flexShrink: 0, color: 'var(--accent)' }} />
+                        <span
+                          style={{
+                            flex: 1,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {p.name}
+                        </span>
+                        {isActive && <Check size={13} style={{ color: 'var(--accent)' }} />}
+                      </button>
+                    );
+                  })}
+                  <div className="folder-switcher-divider" />
+                  <button
+                    type="button"
+                    className="folder-switcher-item"
+                    onClick={() => {
+                      setFolderMenuOpen(false);
+                      onOpenFolderPicker();
+                    }}
+                  >
+                    <FolderPlus size={13} style={{ flexShrink: 0, color: 'var(--accent)' }} />
+                    <span>Open another folder...</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <ModelSelector
+              provider={selectedProvider}
+              model={selectedModel}
+              catalog={modelCatalog}
+              onSelect={handleSelectModel}
+            />
+
+            <PermissionSelector
+              value={permissionMode}
+              onChange={onPermissionModeChange}
+            />
+          </div>
+          {streaming ? (
+            <button className="cancel-btn" onClick={() => void handleCancel()}>
+              <Square size={12} />
+              <span>Cancel</span>
+            </button>
+          ) : (
+            <button
+              className="send-btn"
+              disabled={!prompt.trim()}
+              onClick={handleSend}
+            >
+              <Send size={12} />
+              <span>Send</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  const handleCopyMessage = async (msg: Message) => {
+    const text =
+      msg.content ||
+      (msg.blocks ?? [])
+        .filter((b): b is Extract<ContentBlock, { type: 'text' }> => b.type === 'text')
+        .map((b) => b.text)
+        .join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(msg.id);
+      setTimeout(() => {
+        setCopiedId((cur) => (cur === msg.id ? null : cur));
+      }, 1500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleRewindMessage = async (msg: Message) => {
+    if (!thread || streaming) return;
+    setRewindingId(msg.id);
+    setError(null);
+    try {
+      const res = await api.rewindThread(thread.id, msg.id);
+      setMessages(res.messages);
+      setPrompt(res.removedContent);
+      onThreadUpdated?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to rewind thread');
+    } finally {
+      setRewindingId(null);
+    }
+  };
+
+  const openUserMsgMenu = (e: ReactMouseEvent, msg: Message) => {
+    e.preventDefault();
+    const x = Math.min(e.clientX, window.innerWidth - 170);
+    const y = Math.min(e.clientY, window.innerHeight - 100);
+    setMsgContextMenu({ message: msg, x, y });
+  };
+
+  const showWelcome = !project || !thread || (messages.length === 0 && !streaming);
+
   return (
     <>
       {headerBar}
 
-      {!project || !thread ? (
-        <div className="chat-empty">
-          <div className="chat-empty-title">No Active Thread</div>
-          <div>Select a project and create or open a chat from the left sidebar.</div>
+      {showWelcome ? (
+        <div className="chat-welcome">
+          <div className="chat-welcome-inner">
+            <h1 className="chat-welcome-title">What are we building?</h1>
+            {composerElement}
+          </div>
         </div>
       ) : (
         <>
           <div className="chat-messages" ref={scrollRef}>
-            {messages.length === 0 && !streaming && (
-              <div className="chat-empty">
-                <div className="chat-empty-title">{project.name}</div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
-                  {project.path}
-                </div>
-                <div>
-                  Send a prompt below to start a {selectedProvider} ({executionMode}) session.
-                </div>
-              </div>
-            )}
 
             {messages.map((msg) => (
-              <div key={msg.id} className={`msg-card ${msg.role}`}>
-                <div className="msg-header">
-                  <span className="msg-role">{msg.role}</span>
-                  {msg.role === 'assistant' && (
-                    <div className="msg-actions">
-                      <button
-                        className="fork-btn"
-                        disabled={forkingId === msg.id}
-                        onClick={() => void handleFork(msg.id)}
-                        title="Fork a new sub-chat from this message"
+              <div
+                key={msg.id}
+                className={`msg-row ${msg.role}`}
+                onContextMenu={msg.role === 'user' ? (e) => openUserMsgMenu(e, msg) : undefined}
+              >
+                <div className="msg-body">
+                  {msg.blocks && msg.blocks.length > 0 ? (
+                    renderBlocks(msg.blocks, onOpenFile, project.path)
+                  ) : (
+                    <div className="msg-markdown">
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        urlTransform={(url) => url}
+                        components={{
+                          a: ({ href, children, ...rest }) => {
+                            const localPath = resolveLocalFileHref(href, project.path);
+                            if (localPath) {
+                              return (
+                                <button
+                                  type="button"
+                                  className="md-file-link"
+                                  title={`Open ${localPath}`}
+                                  onClick={() => onOpenFile(localPath)}
+                                >
+                                  {children}
+                                </button>
+                              );
+                            }
+                            return (
+                              <a href={href} target="_blank" rel="noreferrer" {...rest}>
+                                {children}
+                              </a>
+                            );
+                          },
+                        }}
                       >
-                        <GitBranch size={11} />
-                        <span>{forkingId === msg.id ? 'Forking...' : 'Fork from here'}</span>
-                      </button>
+                        {msg.content}
+                      </ReactMarkdown>
                     </div>
                   )}
                 </div>
 
-                {msg.blocks && msg.blocks.length > 0 ? (
-                  renderBlocks(msg.blocks, onOpenFile)
-                ) : (
-                  <div className="msg-markdown">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                {msg.role === 'user' ? (
+                  <div className="msg-footer-actions">
+                    <button
+                      type="button"
+                      className="fork-btn"
+                      onClick={() => void handleCopyMessage(msg)}
+                      title="Copy message"
+                    >
+                      {copiedId === msg.id ? <Check size={11} /> : <Copy size={11} />}
+                      <span>{copiedId === msg.id ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="fork-btn"
+                      disabled={Boolean(streaming) || rewindingId === msg.id}
+                      onClick={() => setPendingRewindMsg(msg)}
+                      title="Rewind conversation to this message and edit"
+                    >
+                      <RotateCcw size={11} />
+                      <span>{rewindingId === msg.id ? 'Rewinding...' : 'Rewind'}</span>
+                    </button>
                   </div>
-                )}
+                ) : msg.role === 'assistant' ? (
+                  <div className="msg-footer-actions">
+                    <button
+                      type="button"
+                      className="fork-btn"
+                      onClick={() => void handleCopyMessage(msg)}
+                      title="Copy response"
+                    >
+                      {copiedId === msg.id ? <Check size={11} /> : <Copy size={11} />}
+                      <span>{copiedId === msg.id ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <button
+                      className="fork-btn"
+                      disabled={forkingMode?.messageId === msg.id}
+                      onClick={() => void handleFork(msg.id, false)}
+                      title="Fork a new sub-chat in the same directory"
+                    >
+                      <GitBranch size={11} />
+                      <span>
+                        {forkingMode?.messageId === msg.id && !forkingMode.useWorktree
+                          ? 'Forking...'
+                          : 'Fork'}
+                      </span>
+                    </button>
+                    <button
+                      className="fork-btn"
+                      disabled={forkingMode?.messageId === msg.id}
+                      onClick={() => void handleFork(msg.id, true)}
+                      title="Fork a new sub-chat in an isolated git worktree"
+                    >
+                      <FolderGit2 size={11} />
+                      <span>
+                        {forkingMode?.messageId === msg.id && forkingMode.useWorktree
+                          ? 'Creating worktree...'
+                          : 'Fork in Worktree'}
+                      </span>
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ))}
 
             {streaming && (
-              <div className="msg-card assistant">
-                <div className="msg-header">
-                  <span className="msg-role">assistant (streaming)</span>
+              <div className="msg-row assistant">
+                <div className="msg-body">
+                  {streaming.blocks.length > 0 ? (
+                    renderBlocks(streaming.blocks, onOpenFile, project.path)
+                  ) : (
+                    <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+                      Thinking...
+                    </div>
+                  )}
                 </div>
-                {streaming.blocks.length > 0 ? (
-                  renderBlocks(streaming.blocks, onOpenFile)
-                ) : (
-                  <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                    Waiting for response...
-                  </div>
-                )}
               </div>
             )}
           </div>
 
-          <div className="chat-composer">
-            {quotaWarning && (
-              <div className="quota-warning-banner">
-                <div className="quota-warning-text">
-                  <AlertTriangle size={15} style={{ flexShrink: 0, color: 'var(--warning)' }} />
-                  <div>
-                    <strong>
-                      Subscription quota exhausted for <code>{quotaWarning.provider}</code>.
-                    </strong>{' '}
-                    Confirm before spending API credits.
-                    {quotaWarning.reason && (
-                      <div className="quota-warning-reason">{quotaWarning.reason}</div>
-                    )}
-                  </div>
-                </div>
-                <div className="quota-warning-actions">
-                  <button
-                    type="button"
-                    className="btn primary"
-                    onClick={handleConfirmApiFallback}
-                    disabled={!quotaWarning.hasApiKey}
-                    title={
-                      quotaWarning.hasApiKey
-                        ? 'Confirm and send using API key'
-                        : 'Configure an API key in Settings first'
-                    }
-                  >
-                    <KeyRound size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
-                    Send via API Key
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={handleDismissQuotaWarning}
-                  >
-                    Dismiss / Back to CLI
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {error && <div className="composer-error">{error}</div>}
-
-            {interimVoice && (
-              <div className="voice-interim-bar">
-                Dictating: <span>{interimVoice}</span>
-              </div>
-            )}
-
-            <div className="composer-box">
-              <textarea
-                className="composer-textarea"
-                placeholder={`Message ${selectedProvider} (${executionMode === 'cli' ? 'CLI Subscription' : 'API Key'}) in ${project.name}...`}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSend();
-                  }
-                }}
-              />
-              <div className="composer-footer">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <VoiceButton
-                    onFinalTranscript={handleVoiceFinal}
-                    onInterimTranscript={setInterimVoice}
-                  />
-                  <span className="composer-hint">{project.path}</span>
-                </div>
-                {streaming ? (
-                  <button className="cancel-btn" onClick={() => void handleCancel()}>
-                    <Square size={12} />
-                    <span>Cancel</span>
-                  </button>
-                ) : (
-                  <button
-                    className="send-btn"
-                    disabled={!prompt.trim()}
-                    onClick={handleSend}
-                  >
-                    <Send size={12} />
-                    <span>Send</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
+          <div className="chat-composer">{composerElement}</div>
         </>
       )}
 
-      {showUsageModal && (
-        <UsageModal
-          initialProvider={selectedProvider}
-          onClose={() => setShowUsageModal(false)}
-        />
+      {msgContextMenu && (
+        <div
+          ref={msgMenuRef}
+          className="context-menu"
+          style={{ top: msgContextMenu.y, left: msgContextMenu.x }}
+        >
+          <button
+            type="button"
+            className="context-menu-item"
+            disabled={Boolean(streaming)}
+            onClick={() => {
+              const m = msgContextMenu.message;
+              setMsgContextMenu(null);
+              setPendingRewindMsg(m);
+            }}
+          >
+            <RotateCcw size={13} />
+            <span>Rewind to here</span>
+          </button>
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              const m = msgContextMenu.message;
+              setMsgContextMenu(null);
+              void handleCopyMessage(m);
+            }}
+          >
+            <Copy size={13} />
+            <span>Copy</span>
+          </button>
+        </div>
       )}
 
-      {showSettingsModal && (
-        <SettingsModal onClose={() => setShowSettingsModal(false)} />
+      {pendingRewindMsg && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setPendingRewindMsg(null)}
+        >
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rewind-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="rewind-modal-title" className="modal-title">
+              Rewind conversation?
+            </h3>
+            <p
+              style={{
+                margin: 0,
+                fontSize: 12.5,
+                lineHeight: 1.5,
+                color: 'var(--text-muted)',
+              }}
+            >
+              This will remove this message and all replies after it, and place your prompt back into the composer.
+            </p>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setPendingRewindMsg(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={Boolean(streaming) || rewindingId === pendingRewindMsg.id}
+                onClick={() => {
+                  const target = pendingRewindMsg;
+                  setPendingRewindMsg(null);
+                  void handleRewindMessage(target);
+                }}
+                style={{
+                  background: 'var(--danger, #e5484d)',
+                  borderColor: 'var(--danger, #e5484d)',
+                  color: '#ffffff',
+                  fontWeight: 600,
+                }}
+              >
+                Rewind
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {btwQuestion !== null && project && (
+        <BtwModal
+          projectId={project.id}
+          activeThreadId={thread?.id ?? null}
+          lastMessageId={messages.length > 0 ? messages[messages.length - 1].id : null}
+          provider={selectedProvider}
+          model={selectedModel}
+          permissionMode={permissionMode}
+          initialQuestion={btwQuestion}
+          onClose={() => setBtwQuestion(null)}
+        />
       )}
     </>
   );

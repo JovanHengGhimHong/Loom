@@ -2,6 +2,10 @@ export type ProviderId = 'claude' | 'agy';
 
 export type ExecutionMode = 'cli' | 'api';
 
+export type PermissionMode = 'request_review' | 'auto_decide' | 'turbo';
+
+export type ThemePreference = 'dark' | 'light' | 'system';
+
 export interface Project {
   id: string;
   name: string;
@@ -14,9 +18,15 @@ export interface Thread {
   projectId: string;
   parentThreadId: string | null;
   forkFromMessageId: string | null;
+  worktreePath?: string | null;
+  ownsWorktree?: boolean;
   title: string;
   provider: ProviderId;
+  model?: string | null;
+  permissionMode?: PermissionMode;
   cliSessionId: string | null;
+  pinned?: boolean;
+  archived?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -47,9 +57,16 @@ export type ChatStreamEvent =
   | { type: 'done'; message: Message }
   | { type: 'error'; message: string };
 
+export interface UsageLimitItem {
+  label: string;
+  remainingPercent: number;
+  resetsAt?: string;
+}
+
 export interface UsageProbeResult {
   provider: ProviderId;
   ok: boolean;
+  limits?: UsageLimitItem[];
   parsed?: unknown;
   rawOutput: string;
   error?: string;
@@ -91,9 +108,28 @@ export interface ProviderConfig {
 
 export interface HarnessConfig {
   defaultProvider: ProviderId;
+  theme?: ThemePreference;
   providers: {
     claude: ProviderConfig;
     agy: ProviderConfig;
   };
   voice?: VoiceConfig;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+}
+
+export interface ModelCatalog {
+  agy: ModelOption[];
+  claude: ModelOption[];
+}
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  scope: 'project' | 'global';
+  path: string;
+  source: string;
 }

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import {
   EditorView,
   highlightActiveLine,
@@ -68,6 +68,62 @@ function getLanguageExtension(filePath: string): Extension[] {
   return [];
 }
 
+function isLightTheme(): boolean {
+  return document.documentElement.getAttribute('data-theme') === 'light';
+}
+
+function getEditorTheme(isLight: boolean): Extension {
+  if (isLight) {
+    return EditorView.theme(
+      {
+        '&': {
+          height: '100%',
+          fontSize: '13px',
+          backgroundColor: '#ffffff',
+          color: '#1a1917',
+        },
+        '.cm-scroller': {
+          overflow: 'auto',
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+        },
+        '.cm-gutters': {
+          backgroundColor: '#f3f2ee',
+          color: '#68665f',
+          borderRight: '1px solid #e2e0d8',
+        },
+        '.cm-activeLineGutter': {
+          backgroundColor: '#ebe9e3',
+        },
+        '.cm-activeLine': {
+          backgroundColor: 'rgba(37, 99, 235, 0.06)',
+        },
+        '.cm-cursor': {
+          borderLeftColor: '#1a1917',
+        },
+      },
+      { dark: false }
+    );
+  }
+  return [
+    oneDark,
+    EditorView.theme({
+      '&': {
+        height: '100%',
+        fontSize: '13px',
+        backgroundColor: 'var(--bg-panel, #0d1117)',
+      },
+      '.cm-scroller': {
+        overflow: 'auto',
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      },
+      '.cm-gutters': {
+        backgroundColor: 'var(--bg-panel, #0d1117)',
+        borderRight: '1px solid var(--border, #30363d)',
+      },
+    }),
+  ];
+}
+
 function formatVimMode(mode: string, subMode?: string): string {
   const upper = mode.toUpperCase();
   if (upper === 'VISUAL' && subMode) {
@@ -85,6 +141,8 @@ export const VimEditor: React.FC<VimEditorProps> = ({
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const vimCompartmentRef = useRef<Compartment>(new Compartment());
+  const themeCompartmentRef = useRef<Compartment>(new Compartment());
   const savedContentRef = useRef<string>('');
   const onDirtyChangeRef = useRef(onDirtyChange);
   const onSavedRef = useRef(onSaved);
@@ -94,6 +152,7 @@ export const VimEditor: React.FC<VimEditorProps> = ({
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [vimEnabled, setVimEnabled] = useState(true);
   const [vimMode, setVimMode] = useState('NORMAL');
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -197,29 +256,14 @@ export const VimEditor: React.FC<VimEditorProps> = ({
     const state = EditorState.create({
       doc: initialDoc,
       extensions: [
-        vim(),
+        vimCompartmentRef.current.of(vimEnabled ? vim() : []),
         lineNumbers(),
         highlightActiveLineGutter(),
         highlightActiveLine(),
         history(),
         bracketMatching(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        oneDark,
-        EditorView.theme({
-          '&': {
-            height: '100%',
-            fontSize: '13px',
-            backgroundColor: 'var(--bg-panel, #0d1117)',
-          },
-          '.cm-scroller': {
-            overflow: 'auto',
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-          },
-          '.cm-gutters': {
-            backgroundColor: 'var(--bg-panel, #0d1117)',
-            borderRight: '1px solid var(--border, #30363d)',
-          },
-        }),
+        themeCompartmentRef.current.of(getEditorTheme(isLightTheme())),
         saveKeymap,
         keymap.of([...defaultKeymap, ...historyKeymap]),
         ...getLanguageExtension(filePath),
@@ -243,7 +287,20 @@ export const VimEditor: React.FC<VimEditorProps> = ({
       });
     }
 
+    const observer = new MutationObserver(() => {
+      const currentView = viewRef.current;
+      if (!currentView) return;
+      currentView.dispatch({
+        effects: themeCompartmentRef.current.reconfigure(getEditorTheme(isLightTheme())),
+      });
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+
     return () => {
+      observer.disconnect();
       if (cm) {
         cmSaveHandlers.delete(cm);
       }
@@ -252,8 +309,32 @@ export const VimEditor: React.FC<VimEditorProps> = ({
     };
   }, [filePath, initialDoc]);
 
-  const modeBadgeColor =
-    vimMode === 'INSERT'
+  const toggleVimMode = useCallback(() => {
+    const next = !vimEnabled;
+    setVimEnabled(next);
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: vimCompartmentRef.current.reconfigure(next ? vim() : []),
+    });
+    if (next) {
+      const cm = getCM(view);
+      if (cm) {
+        cmSaveHandlers.set(cm, () => {
+          void saveFileRef.current();
+        });
+        cm.on('vim-mode-change', (e: { mode: string; subMode?: string }) => {
+          setVimMode(formatVimMode(e.mode, e.subMode));
+        });
+      }
+      setVimMode('NORMAL');
+    }
+    view.focus();
+  }, [vimEnabled]);
+
+  const modeBadgeColor = !vimEnabled
+    ? 'var(--text-muted, #8b949e)'
+    : vimMode === 'INSERT'
       ? '#3fb950'
       : vimMode.startsWith('VISUAL')
         ? '#d2a8ff'
@@ -295,11 +376,11 @@ export const VimEditor: React.FC<VimEditorProps> = ({
               fontWeight: 700,
               fontSize: 10,
               letterSpacing: '0.04em',
-              color: '#0d1117',
+              color: '#ffffff',
               background: modeBadgeColor,
             }}
           >
-            {vimMode}
+            {vimEnabled ? vimMode : 'STANDARD'}
           </span>
           <span
             style={{
@@ -318,7 +399,7 @@ export const VimEditor: React.FC<VimEditorProps> = ({
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
           {saveState === 'saving' && <span>Saving...</span>}
           {saveState === 'saved' && !dirty && <span style={{ color: '#3fb950' }}>Saved</span>}
           {saveState === 'error' && (
@@ -326,6 +407,24 @@ export const VimEditor: React.FC<VimEditorProps> = ({
               {saveError || 'Save failed'}
             </span>
           )}
+          <button
+            type="button"
+            onClick={toggleVimMode}
+            disabled={loading || Boolean(loadError)}
+            style={{
+              padding: '1px 8px',
+              borderRadius: 4,
+              border: '1px solid var(--border, #30363d)',
+              background: vimEnabled ? 'var(--accent-dim, rgba(88, 166, 255, 0.14))' : 'var(--bg-panel, #0d1117)',
+              color: vimEnabled ? 'var(--accent, #58a6ff)' : 'var(--text-muted, #8b949e)',
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+            title="Switch between Vim keybindings and Standard editor mode"
+          >
+            {vimEnabled ? 'Vim' : 'Standard'}
+          </button>
           <button
             type="button"
             onClick={() => void saveFile()}
@@ -339,9 +438,9 @@ export const VimEditor: React.FC<VimEditorProps> = ({
               fontSize: 11,
               cursor: 'pointer',
             }}
-            title="Save (:w or Ctrl+S)"
+            title={vimEnabled ? 'Save (:w or Ctrl+S)' : 'Save (Ctrl+S)'}
           >
-            Save (:w)
+            {vimEnabled ? 'Save (:w)' : 'Save'}
           </button>
         </div>
       </div>
