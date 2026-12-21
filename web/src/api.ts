@@ -210,6 +210,18 @@ export const api = {
     return request(`/api/skills${query}`);
   },
 
+  transcribeVoice(payload: {
+    audioBase64: string;
+    mimeType: string;
+    language?: string;
+    model?: string;
+  }): Promise<{ text: string; device?: string; model?: string; durationMs?: number }> {
+    return request('/api/voice/transcribe', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   listWorkers(): Promise<WorkerRecord[]> {
     return request('/api/workers');
   },
